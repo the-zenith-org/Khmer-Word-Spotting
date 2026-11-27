@@ -2,6 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+
 # Bounding box schema
 class BBox(BaseModel):
     x1: float
