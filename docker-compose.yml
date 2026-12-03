@@ -37,8 +37,10 @@ services:
       - POSTGRES_USER=${POSTGRES_USER:-postgres}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
       - POSTGRES_DB=${POSTGRES_DB:-app_db}
+      - YOLO_MODEL_PATH=/app/khmer_word_det_v2_words/weights/last.pt
     volumes:
       - ./backend:/app
+      - ./khmer_word_det_v2_words:/app/khmer_word_det_v2_words:ro
     depends_on:
       db:
         condition: service_healthy

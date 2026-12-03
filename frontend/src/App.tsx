@@ -36,6 +36,7 @@ export default function App() {
 
   // Processing Progression
   const [currentStage, setCurrentStage] = useState<number>(0);
+  const [confThreshold, setConfThreshold] = useState<number>(0.25);
   const [processedResult, setProcessedResult] = useState<ProcessedResult | null>(null);
 
   // Preview State
@@ -124,15 +125,21 @@ export default function App() {
     setErrorMessage('');
 
     try {
-      const result = await processDocumentWorkflow(selectedFile, (stageIdx) => {
-        setCurrentStage(stageIdx);
-      });
+      const result = await processDocumentWorkflow(
+        selectedFile,
+        (stageIdx) => {
+          setCurrentStage(stageIdx);
+        },
+        confThreshold
+      );
       setProcessedResult(result);
       setAppState('completed');
-      setShowPreview(false);
+      setShowPreview(true);
       setPreviewPage(1);
-    } catch (err: any) {
-      setErrorMessage(err.message || 'An error occurred during document processing.');
+      setSelectedWordId(null);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'An error occurred during document processing.';
+      setErrorMessage(message);
       setAppState('error');
     }
   };
@@ -149,9 +156,10 @@ export default function App() {
     }
   };
 
-  // Active page words for preview
+  // Active page words and image metadata for preview
   const activeWords: WordSpottingResult[] =
     processedResult?.words[previewPage] || [];
+  const activePagePreview = processedResult?.pages[previewPage];
   const selectedWord = activeWords.find((w) => w.id === selectedWordId);
 
   return (
@@ -233,29 +241,52 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Selected File Card */}
+              {/* Selected File Card & Confidence Threshold */}
               {selectedFile && (
-                <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 flex items-center justify-between">
-                  <div className="flex items-center gap-3 overflow-hidden">
-                    <div className="w-9 h-9 rounded bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
-                      <FileText className="w-5 h-5" />
+                <div className="space-y-4">
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 flex items-center justify-between">
+                    <div className="flex items-center gap-3 overflow-hidden">
+                      <div className="w-9 h-9 rounded bg-blue-100 text-blue-700 flex items-center justify-center shrink-0">
+                        <FileText className="w-5 h-5" />
+                      </div>
+                      <div className="truncate text-left">
+                        <p className="text-sm font-medium text-slate-900 truncate">{selectedFile.name}</p>
+                        <p className="text-xs text-slate-500">
+                          {selectedFile.name.split('.').pop()?.toUpperCase()} • {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB
+                        </p>
+                      </div>
                     </div>
-                    <div className="truncate text-left">
-                      <p className="text-sm font-medium text-slate-900 truncate">{selectedFile.name}</p>
-                      <p className="text-xs text-slate-500">
-                        {selectedFile.name.split('.').pop()?.toUpperCase()} • {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB
-                      </p>
-                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleRemoveFile}
+                      className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 rounded transition-colors cursor-pointer"
+                      title="Remove file"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleRemoveFile}
-                    className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-200/60 rounded transition-colors cursor-pointer"
-                    title="Remove file"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="text-left">
+                      <label htmlFor="conf-slider" className="text-xs font-medium text-slate-700">
+                        Detection Confidence Threshold: <span className="font-bold text-blue-600">{Math.round(confThreshold * 100)}%</span>
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        Lower values detect more word regions; higher values filter uncertain boxes.
+                      </p>
+                    </div>
+                    <input
+                      id="conf-slider"
+                      type="range"
+                      min={0.1}
+                      max={0.85}
+                      step={0.05}
+                      value={confThreshold}
+                      onChange={(e) => setConfThreshold(Number(e.target.value))}
+                      className="w-full sm:w-44 accent-blue-600 cursor-pointer"
+                    />
+                  </div>
                 </div>
               )}
 
@@ -357,9 +388,13 @@ export default function App() {
                     <h2 className="text-lg font-semibold text-slate-900">{processedResult.documentName}</h2>
                   </div>
 
-                  {processedResult.isMock && (
+                  {processedResult.isMock ? (
                     <span className="text-[11px] text-slate-400 bg-slate-50 px-2 py-1 rounded border border-slate-200">
                       Demo Mode (Backend Offline)
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-blue-700 bg-blue-50 px-2.5 py-1 rounded border border-blue-200 font-medium">
+                      Live AI: {processedResult.modelName || 'YOLOv8'}
                     </span>
                   )}
                 </div>
@@ -454,74 +489,110 @@ export default function App() {
                   <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200">
                     {/* Left: Document Page Canvas with Bounding Boxes */}
                     <div className="p-6 bg-slate-100 flex justify-center items-start overflow-auto select-none">
-                      <div
-                        style={{ width: '380px', height: '510px' }}
-                        className="relative bg-white shadow-sm border border-slate-300 rounded p-6 text-[10px] leading-relaxed text-slate-800 overflow-hidden"
-                      >
-                        {/* Page Layout Header */}
-                        <div className="text-center mb-4 border-b border-slate-200 pb-2">
-                          <p className="font-bold text-[11px] text-slate-900">ព្រះរាជាណាចក្រកម្ពុជា</p>
-                          <p className="text-[9px] text-slate-500">ជាតិ សាសនា ព្រះមហាក្សត្រ</p>
+                      {!processedResult.isMock && activePagePreview ? (
+                        <div className="relative w-full max-w-[420px] bg-white shadow-sm border border-slate-300 rounded overflow-hidden">
+                          <img
+                            src={activePagePreview.imageUrl}
+                            alt={`${processedResult.documentName} page ${previewPage}`}
+                            className="block w-full h-auto"
+                          />
+                          {activeWords.map((word) => {
+                            const leftPct = (word.bbox_x1 / activePagePreview.width) * 100;
+                            const topPct = (word.bbox_y1 / activePagePreview.height) * 100;
+                            const widthPct = ((word.bbox_x2 - word.bbox_x1) / activePagePreview.width) * 100;
+                            const heightPct = ((word.bbox_y2 - word.bbox_y1) / activePagePreview.height) * 100;
+                            const isSelected = selectedWordId === word.id;
+
+                            return (
+                              <div
+                                key={word.id}
+                                onClick={() => setSelectedWordId(word.id)}
+                                style={{
+                                  left: `${leftPct}%`,
+                                  top: `${topPct}%`,
+                                  width: `${widthPct}%`,
+                                  height: `${heightPct}%`,
+                                }}
+                                className={`absolute cursor-pointer rounded-2xs transition-all ${
+                                  isSelected
+                                    ? 'border-2 border-amber-500 bg-amber-400/35 ring-2 ring-amber-300 z-20'
+                                    : 'border border-blue-500/70 bg-blue-500/15 hover:bg-blue-500/30 z-10'
+                                }`}
+                                title={`${word.recognized_text} (${(word.confidence_score * 100).toFixed(1)}%)`}
+                              />
+                            );
+                          })}
                         </div>
-
-                        {/* Page Body Text representation */}
-                        <div className="space-y-3 font-sans">
-                          <div>
-                            <p className="font-bold text-slate-900">រាជរដ្ឋាភិបាលកម្ពុជា</p>
-                            <p>ក្រសួងអប់រំ យុវជន និងកីឡា</p>
-                            <p>វិទ្យាស្ថានបច្ចេកវិទ្យាកម្ពុជា</p>
+                      ) : (
+                        <div
+                          style={{ width: '380px', height: '510px' }}
+                          className="relative bg-white shadow-sm border border-slate-300 rounded p-6 text-[10px] leading-relaxed text-slate-800 overflow-hidden"
+                        >
+                          {/* Page Layout Header */}
+                          <div className="text-center mb-4 border-b border-slate-200 pb-2">
+                            <p className="font-bold text-[11px] text-slate-900">ព្រះរាជាណាចក្រកម្ពុជា</p>
+                            <p className="text-[9px] text-slate-500">ជាតិ សាសនា ព្រះមហាក្សត្រ</p>
                           </div>
 
-                          <div className="text-center my-2 font-bold text-slate-900 text-[11px]">
-                            សេចក្តីសម្រេច
+                          {/* Page Body Text representation */}
+                          <div className="space-y-3 font-sans">
+                            <div>
+                              <p className="font-bold text-slate-900">រាជរដ្ឋាភិបាលកម្ពុជា</p>
+                              <p>ក្រសួងអប់រំ យុវជន និងកីឡា</p>
+                              <p>វិទ្យាស្ថានបច្ចេកវិទ្យាកម្ពុជា</p>
+                            </div>
+
+                            <div className="text-center my-2 font-bold text-slate-900 text-[11px]">
+                              សេចក្តីសម្រេច
+                            </div>
+
+                            <p className="leading-snug">
+                              ត្រូវបានបង្កើតប្រព័ន្ធស្វែងរកពាក្យខ្មែរដោយស្វ័យប្រវត្តិ (Word Spotting)
+                              សម្រាប់ការស្រាវជ្រាវវិទ្យាសាស្ត្រ និងបច្ចេកវិទ្យាកម្រិតខ្ពស់។
+                            </p>
+
+                            <p className="leading-snug">
+                              គ្រប់ស្ថាប័នរដ្ឋបាលសាធារណៈត្រូវសហការគាំទ្រ និងអនុវត្តគម្រោងស្រាវជ្រាវនេះ។
+                            </p>
+
+                            <div className="text-right text-[9px] text-slate-500 pt-6">
+                              <p>រាជធានីភ្នំពេញ ថ្ងៃទី ១៥ ខែវិច្ឆិកា ឆ្នាំ២០២៤</p>
+                              <p className="font-semibold text-slate-800 mt-1">រដ្ឋមន្ត្រីក្រសួងរដ្ឋបាល</p>
+                            </div>
                           </div>
 
-                          <p className="leading-snug">
-                            ត្រូវបានបង្កើតប្រព័ន្ធស្វែងរកពាក្យខ្មែរដោយស្វ័យប្រវត្តិ (Word Spotting)
-                            សម្រាប់ការស្រាវជ្រាវវិទ្យាសាស្ត្រ និងបច្ចេកវិទ្យាកម្រិតខ្ពស់។
-                          </p>
+                          {/* Bounding Boxes Overlaid */}
+                          {activeWords.map((word) => {
+                            // Scale coordinates for 380x510 container
+                            const scaleX = 380 / 800;
+                            const scaleY = 510 / 1050;
+                            const left = word.bbox_x1 * scaleX;
+                            const top = word.bbox_y1 * scaleY;
+                            const width = (word.bbox_x2 - word.bbox_x1) * scaleX;
+                            const height = (word.bbox_y2 - word.bbox_y1) * scaleY;
+                            const isSelected = selectedWordId === word.id;
 
-                          <p className="leading-snug">
-                            គ្រប់ស្ថាប័នរដ្ឋបាលសាធារណៈត្រូវសហការគាំទ្រ និងអនុវត្តគម្រោងស្រាវជ្រាវនេះ។
-                          </p>
-
-                          <div className="text-right text-[9px] text-slate-500 pt-6">
-                            <p>រាជធានីភ្នំពេញ ថ្ងៃទី ១៥ ខែវិច្ឆិកា ឆ្នាំ២០២៤</p>
-                            <p className="font-semibold text-slate-800 mt-1">រដ្ឋមន្ត្រីក្រសួងរដ្ឋបាល</p>
-                          </div>
+                            return (
+                              <div
+                                key={word.id}
+                                onClick={() => setSelectedWordId(word.id)}
+                                style={{
+                                  left: `${left}px`,
+                                  top: `${top}px`,
+                                  width: `${width}px`,
+                                  height: `${height}px`,
+                                }}
+                                className={`absolute cursor-pointer rounded-2xs transition-all ${
+                                  isSelected
+                                    ? 'border-2 border-amber-500 bg-amber-400/35 ring-2 ring-amber-300 z-20'
+                                    : 'border border-blue-500/50 bg-blue-500/15 hover:bg-blue-500/30 z-10'
+                                }`}
+                                title={`${word.recognized_text} (${(word.confidence_score * 100).toFixed(1)}%)`}
+                              />
+                            );
+                          })}
                         </div>
-
-                        {/* Bounding Boxes Overlaid */}
-                        {activeWords.map((word) => {
-                          // Scale coordinates for 380x510 container
-                          const scaleX = 380 / 800;
-                          const scaleY = 510 / 1050;
-                          const left = word.bbox_x1 * scaleX;
-                          const top = word.bbox_y1 * scaleY;
-                          const width = (word.bbox_x2 - word.bbox_x1) * scaleX;
-                          const height = (word.bbox_y2 - word.bbox_y1) * scaleY;
-                          const isSelected = selectedWordId === word.id;
-
-                          return (
-                            <div
-                              key={word.id}
-                              onClick={() => setSelectedWordId(word.id)}
-                              style={{
-                                left: `${left}px`,
-                                top: `${top}px`,
-                                width: `${width}px`,
-                                height: `${height}px`,
-                              }}
-                              className={`absolute cursor-pointer rounded-2xs transition-all ${
-                                isSelected
-                                  ? 'border-2 border-amber-500 bg-amber-400/35 ring-2 ring-amber-300 z-20'
-                                  : 'border border-blue-500/50 bg-blue-500/15 hover:bg-blue-500/30 z-10'
-                              }`}
-                              title={`${word.recognized_text} (${(word.confidence_score * 100).toFixed(1)}%)`}
-                            />
-                          );
-                        })}
-                      </div>
+                      )}
                     </div>
 
                     {/* Right: Recognized Words List */}
@@ -560,9 +631,12 @@ export default function App() {
                       </div>
 
                       {selectedWord && (
-                        <div className="mt-3 p-2.5 bg-amber-50 rounded border border-amber-200 text-xs">
-                          <span className="text-[10px] text-amber-800 font-medium block">Selected Word:</span>
-                          <span className="font-bold text-slate-900">{selectedWord.recognized_text}</span>
+                        <div className="mt-3 p-2.5 bg-amber-50 rounded border border-amber-200 text-xs space-y-0.5">
+                          <span className="text-[10px] text-amber-800 font-medium block">Selected Region:</span>
+                          <span className="font-bold text-slate-900 block">{selectedWord.recognized_text}</span>
+                          <span className="text-[10px] text-slate-500 block">
+                            Box: [{Math.round(selectedWord.bbox_x1)}, {Math.round(selectedWord.bbox_y1)}, {Math.round(selectedWord.bbox_x2)}, {Math.round(selectedWord.bbox_y2)}] • Confidence: {(selectedWord.confidence_score * 100).toFixed(1)}%
+                          </span>
                         </div>
                       )}
                     </div>

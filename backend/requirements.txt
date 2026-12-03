@@ -17,5 +17,10 @@ pydantic-settings
 python-jose[cryptography]
 passlib[bcrypt]
 
+# AI / Vision / Document Processing
+ultralytics
+pillow
+pymupdf
+
 # Testing
 pytest

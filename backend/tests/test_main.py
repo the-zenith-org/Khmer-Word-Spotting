@@ -1,4 +1,8 @@
+from io import BytesIO
+from unittest.mock import patch
+
 from app.main import app
+from app.services.service import _sort_boxes_reading_order
 from fastapi.testclient import TestClient
 
 client = TestClient(app)
@@ -18,3 +22,71 @@ def test_health_endpoint():
     data = response.json()
     assert "status" in data
     assert "database" in data
+
+
+def test_sort_boxes_reading_order():
+    boxes = [
+        {"id": 0, "bbox_x1": 200.0, "bbox_y1": 50.0, "bbox_x2": 260.0, "bbox_y2": 80.0},
+        {"id": 0, "bbox_x1": 50.0, "bbox_y1": 52.0, "bbox_x2": 120.0, "bbox_y2": 82.0},
+        {"id": 0, "bbox_x1": 100.0, "bbox_y1": 10.0, "bbox_x2": 180.0, "bbox_y2": 35.0},
+    ]
+    ordered = _sort_boxes_reading_order(boxes)
+    assert [b["id"] for b in ordered] == [1, 2, 3]
+    assert ordered[0]["bbox_y1"] == 10.0
+    assert ordered[1]["bbox_x1"] == 50.0
+    assert ordered[2]["bbox_x1"] == 200.0
+
+
+def test_detect_rejects_unsupported_extension():
+    response = client.post(
+        "/api/detect",
+        files={"file": ("notes.txt", BytesIO(b"hello"), "text/plain")},
+    )
+    assert response.status_code == 400
+    assert "Unsupported file format" in response.json()["detail"]
+
+
+def test_detect_endpoint_returns_detections():
+    mock_result = {
+        "document_id": None,
+        "document_name": "sample.png",
+        "file_type": "PNG",
+        "total_pages": 1,
+        "total_detections": 1,
+        "duration_seconds": 0.12,
+        "model_name": "khmer_word_det_v2_words/last.pt",
+        "pages": [
+            {
+                "page_number": 1,
+                "image_url": "/uploads/sample.png",
+                "width": 640,
+                "height": 480,
+                "words": [
+                    {
+                        "id": 1,
+                        "bbox_x1": 10.0,
+                        "bbox_y1": 20.0,
+                        "bbox_x2": 110.0,
+                        "bbox_y2": 50.0,
+                        "confidence_score": 0.92,
+                        "label": "word",
+                    }
+                ],
+            }
+        ],
+    }
+
+    with (
+        patch("app.api.api.detect_document_words", return_value=mock_result),
+        patch("app.api.api._persist_detection_results", return_value=1),
+    ):
+        response = client.post(
+            "/api/detect?conf=0.3",
+            files={"file": ("sample.png", BytesIO(b"\x89PNG\r\n\x1a\n"), "image/png")},
+        )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["document_id"] == 1
+    assert data["total_detections"] == 1
+    assert data["pages"][0]["words"][0]["confidence_score"] == 0.92
