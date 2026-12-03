@@ -1,16 +1,22 @@
 import os
 import shutil
+from pathlib import Path
+from uuid import uuid4
 
 from app.db.db import Base, engine, get_db
 from app.models.model import Document, WordSpottingResult
 from app.schemas.schema import (
     BBox,
+    DetectionResponse,
     DocumentResponse,
     SearchResultItem,
     WordSpottingResultResponse,
 )
+from app.services.service import detect_document_words
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
+
+ALLOWED_EXTENSIONS = {".pdf", ".jpg", ".jpeg", ".png"}
 
 router = APIRouter()
 
@@ -110,4 +116,134 @@ def search_keywords(
             )
         )
     return output
+
+
+def _persist_detection_results(
+    db: Session,
+    filename: str,
+    file_path: Path,
+    detection_data: dict,
+    existing_doc: Document | None = None,
+) -> int | None:
+    """Persist detected bounding boxes to PostgreSQL; returns document_id or None if DB is offline."""
+    try:
+        if existing_doc is None:
+            doc = Document(
+                filename=filename,
+                file_path=str(file_path),
+                total_pages=detection_data["total_pages"],
+                status="completed",
+            )
+            db.add(doc)
+            db.flush()
+        else:
+            doc = existing_doc
+            doc.total_pages = detection_data["total_pages"]
+            doc.status = "completed"
+            db.query(WordSpottingResult).filter(
+                WordSpottingResult.document_id == doc.id
+            ).delete()
+
+        for page in detection_data["pages"]:
+            for word in page["words"]:
+                db.add(
+                    WordSpottingResult(
+                        document_id=doc.id,
+                        page_number=page["page_number"],
+                        bbox_x1=word["bbox_x1"],
+                        bbox_y1=word["bbox_y1"],
+                        bbox_x2=word["bbox_x2"],
+                        bbox_y2=word["bbox_y2"],
+                        recognized_text=word["label"],
+                        confidence_score=word["confidence_score"],
+                    )
+                )
+
+        db.commit()
+        return doc.id
+    except Exception as e:  # noqa: BLE001
+        db.rollback()
+        print(f"[Database Warning] Could not persist detection results: {e}")
+        return None
+
+
+@router.post("/detect", response_model=DetectionResponse)
+def detect_words_in_upload(
+    file: UploadFile = File(...),
+    conf: float = Query(0.25, ge=0.05, le=0.95, description="YOLO confidence threshold"),
+    db: Session = Depends(get_db),
+):
+    """Upload an image or PDF and run YOLO Khmer word detection."""
+    original_name = Path(file.filename or "document.png").name
+    ext = Path(original_name).suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file format '{ext}'. Allowed: PDF, JPG, PNG.",
+        )
+
+    uploads_root = Path(UPLOAD_DIR)
+    uploads_root.mkdir(parents=True, exist_ok=True)
+    stored_name = f"{uuid4().hex[:8]}_{original_name}"
+    saved_path = uploads_root / stored_name
+
+    with saved_path.open("wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    try:
+        detection_data = detect_document_words(
+            file_path=saved_path,
+            uploads_root=uploads_root,
+            original_filename=original_name,
+            conf=conf,
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+    doc_id = _persist_detection_results(
+        db=db,
+        filename=original_name,
+        file_path=saved_path,
+        detection_data=detection_data,
+    )
+    detection_data["document_id"] = doc_id
+    return detection_data
+
+
+@router.post("/documents/{document_id}/detect", response_model=DetectionResponse)
+def detect_words_for_document(
+    document_id: int,
+    conf: float = Query(0.25, ge=0.05, le=0.95, description="YOLO confidence threshold"),
+    db: Session = Depends(get_db),
+):
+    """Run YOLO Khmer word detection on a previously uploaded document."""
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    saved_path = Path(doc.file_path)
+    if not saved_path.exists():
+        raise HTTPException(status_code=404, detail="Document file is missing from storage")
+
+    try:
+        detection_data = detect_document_words(
+            file_path=saved_path,
+            uploads_root=Path(UPLOAD_DIR),
+            original_filename=doc.filename,
+            conf=conf,
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+
+    _persist_detection_results(
+        db=db,
+        filename=doc.filename,
+        file_path=saved_path,
+        detection_data=detection_data,
+        existing_doc=doc,
+    )
+    detection_data["document_id"] = doc.id
+    return detection_data
 

@@ -65,3 +65,32 @@ class SearchResultItem(BaseModel):
     recognized_text: str
     confidence_score: float
 
+
+class DetectedWordBox(BaseModel):
+    id: int
+    bbox_x1: float
+    bbox_y1: float
+    bbox_x2: float
+    bbox_y2: float
+    confidence_score: float
+    label: str = "word"
+
+
+class DetectedPageResult(BaseModel):
+    page_number: int
+    image_url: str
+    width: int
+    height: int
+    words: list[DetectedWordBox]
+
+
+class DetectionResponse(BaseModel):
+    document_id: int | None = None
+    document_name: str
+    file_type: str
+    total_pages: int
+    total_detections: int
+    duration_seconds: float
+    model_name: str
+    pages: list[DetectedPageResult]
+

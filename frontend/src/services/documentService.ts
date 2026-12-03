@@ -1,7 +1,15 @@
 import axios from 'axios';
 import type { WordSpottingResult } from '../types/type';
 
+export interface PagePreviewData {
+  pageNumber: number;
+  imageUrl: string;
+  width: number;
+  height: number;
+}
+
 export interface ProcessedResult {
+  documentId?: number | null;
   documentName: string;
   fileType: string;
   fileSize: string;
@@ -9,16 +17,49 @@ export interface ProcessedResult {
   wordRegionsCount: number;
   recognizedWordsCount: number;
   durationSeconds: number;
+  modelName?: string;
+  pages: Record<number, PagePreviewData>;
   words: Record<number, WordSpottingResult[]>;
   isMock: boolean;
 }
 
+interface BackendDetectedWordBox {
+  id: number;
+  bbox_x1: number;
+  bbox_y1: number;
+  bbox_x2: number;
+  bbox_y2: number;
+  confidence_score: number;
+  label: string;
+}
+
+interface BackendDetectedPage {
+  page_number: number;
+  image_url: string;
+  width: number;
+  height: number;
+  words: BackendDetectedWordBox[];
+}
+
+interface BackendDetectionResponse {
+  document_id: number | null;
+  document_name: string;
+  file_type: string;
+  total_pages: number;
+  total_detections: number;
+  duration_seconds: number;
+  model_name: string;
+  pages: BackendDetectedPage[];
+}
+
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+
 const apiClient = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000',
-  timeout: 10000,
+  baseURL: API_BASE_URL,
+  timeout: 120000,
 });
 
-// Authentic Khmer sample words for realistic demonstration
+// Authentic Khmer sample words for Demo Mode fallback when backend is offline
 const SAMPLE_KHMER_PAGE_1: WordSpottingResult[] = [
   { id: 1, document_id: 1, page_number: 1, bbox_x1: 240, bbox_y1: 42, bbox_x2: 560, bbox_y2: 78, recognized_text: 'ព្រះរាជាណាចក្រកម្ពុជា', confidence_score: 0.99 },
   { id: 2, document_id: 1, page_number: 1, bbox_x1: 270, bbox_y1: 86, bbox_x2: 530, bbox_y2: 118, recognized_text: 'ជាតិ សាសនា ព្រះមហាក្សត្រ', confidence_score: 0.98 },
@@ -51,73 +92,114 @@ const SAMPLE_KHMER_PAGE_2: WordSpottingResult[] = [
 
 export async function processDocumentWorkflow(
   file: File,
-  onStageChange: (stageIndex: number) => void
+  onStageChange: (stageIndex: number) => void,
+  confThreshold: number = 0.25
 ): Promise<ProcessedResult> {
   const startTime = Date.now();
   const ext = file.name.split('.').pop()?.toLowerCase() || 'pdf';
-  const isPdf = ext === 'pdf';
-  const totalPages = isPdf ? 2 : 1;
+  const fileSizeMb = `${(file.size / (1024 * 1024)).toFixed(2)} MB`;
 
-  // Attempt real backend upload
-  let backendSuccess = false;
+  onStageChange(0); // Uploading document
+  const formData = new FormData();
+  formData.append('file', file);
+
   try {
-    const formData = new FormData();
-    formData.append('file', file);
-    onStageChange(0); // Stage 1: Uploading document
-    await apiClient.post('/api/documents/upload', formData, {
+    onStageChange(1); // Preparing document pages
+    const stageTimer = window.setTimeout(() => onStageChange(2), 350);
+
+    const response = await apiClient.post<BackendDetectionResponse>('/api/detect', formData, {
+      params: { conf: confThreshold },
       headers: { 'Content-Type': 'multipart/form-data' },
     });
-    backendSuccess = true;
-  } catch {
-    // Backend offline; continue with graceful mock pipeline
-    backendSuccess = false;
+
+    window.clearTimeout(stageTimer);
+    onStageChange(3);
+    await new Promise((r) => setTimeout(r, 150));
+    onStageChange(4);
+    await new Promise((r) => setTimeout(r, 150));
+    onStageChange(5);
+
+    const data = response.data;
+    const pagesMap: Record<number, PagePreviewData> = {};
+    const wordsMap: Record<number, WordSpottingResult[]> = {};
+
+    for (const page of data.pages) {
+      pagesMap[page.page_number] = {
+        pageNumber: page.page_number,
+        imageUrl: `${API_BASE_URL}${page.image_url}`,
+        width: page.width,
+        height: page.height,
+      };
+
+      wordsMap[page.page_number] = page.words.map((box) => ({
+        id: box.id,
+        document_id: data.document_id ?? 0,
+        page_number: page.page_number,
+        bbox_x1: box.bbox_x1,
+        bbox_y1: box.bbox_y1,
+        bbox_x2: box.bbox_x2,
+        bbox_y2: box.bbox_y2,
+        recognized_text: `Word #${box.id}`,
+        confidence_score: box.confidence_score,
+      }));
+    }
+
+    return {
+      documentId: data.document_id,
+      documentName: data.document_name,
+      fileType: data.file_type,
+      fileSize: fileSizeMb,
+      totalPages: data.total_pages,
+      wordRegionsCount: data.total_detections,
+      recognizedWordsCount: data.total_detections,
+      durationSeconds: data.duration_seconds,
+      modelName: data.model_name,
+      pages: pagesMap,
+      words: wordsMap,
+      isMock: false,
+    };
+  } catch (err: unknown) {
+    // If the backend responded with an HTTP error (400/503/500), surface it to the user
+    if (axios.isAxiosError(err) && err.response) {
+      const detail =
+        (err.response.data as { detail?: string } | undefined)?.detail ||
+        err.message ||
+        'Backend detection failed.';
+      throw new Error(detail);
+    }
+
+    // Backend is offline/unreachable -> fall back to Demo Mode
+    const isPdf = ext === 'pdf';
+    const totalPages = isPdf ? 2 : 1;
+
+    onStageChange(2);
+    await new Promise((r) => setTimeout(r, 450));
+    onStageChange(3);
+    await new Promise((r) => setTimeout(r, 450));
+    onStageChange(4);
+    await new Promise((r) => setTimeout(r, 350));
+    onStageChange(5);
+
+    const wordsMap: Record<number, WordSpottingResult[]> = {
+      1: SAMPLE_KHMER_PAGE_1,
+    };
+    if (isPdf) {
+      wordsMap[2] = SAMPLE_KHMER_PAGE_2;
+    }
+
+    const totalWords = Object.values(wordsMap).reduce((acc, list) => acc + list.length, 0);
+
+    return {
+      documentName: file.name,
+      fileType: ext.toUpperCase(),
+      fileSize: fileSizeMb,
+      totalPages,
+      wordRegionsCount: totalWords,
+      recognizedWordsCount: totalWords,
+      durationSeconds: Number(((Date.now() - startTime) / 1000).toFixed(1)),
+      pages: {},
+      words: wordsMap,
+      isMock: true,
+    };
   }
-
-  // Stage 1: Uploading document
-  onStageChange(0);
-  await new Promise((r) => setTimeout(r, 650));
-
-  // Stage 2: Preparing document pages
-  onStageChange(1);
-  await new Promise((r) => setTimeout(r, 700));
-
-  // Stage 3: Detecting Khmer words (YOLOv8)
-  onStageChange(2);
-  await new Promise((r) => setTimeout(r, 900));
-
-  // Stage 4: Recognizing text (TrOCR)
-  onStageChange(3);
-  await new Promise((r) => setTimeout(r, 950));
-
-  // Stage 5: Indexing recognized words
-  onStageChange(4);
-  await new Promise((r) => setTimeout(r, 600));
-
-  // Stage 6: Processing completed
-  onStageChange(5);
-  await new Promise((r) => setTimeout(r, 300));
-
-  const durationSeconds = Number(((Date.now() - startTime) / 1000).toFixed(1));
-
-  const wordsMap: Record<number, WordSpottingResult[]> = {
-    1: SAMPLE_KHMER_PAGE_1,
-  };
-
-  if (isPdf) {
-    wordsMap[2] = SAMPLE_KHMER_PAGE_2;
-  }
-
-  const totalWords = Object.values(wordsMap).reduce((acc, list) => acc + list.length, 0);
-
-  return {
-    documentName: file.name,
-    fileType: ext.toUpperCase(),
-    fileSize: `${(file.size / (1024 * 1024)).toFixed(1)} MB`,
-    totalPages,
-    wordRegionsCount: totalWords,
-    recognizedWordsCount: totalWords,
-    durationSeconds,
-    words: wordsMap,
-    isMock: !backendSuccess,
-  };
 }
