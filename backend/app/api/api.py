@@ -10,9 +10,14 @@ from app.schemas.schema import (
     DetectionResponse,
     DocumentResponse,
     SearchResultItem,
+    WeightModelInfo,
     WordSpottingResultResponse,
 )
-from app.services.service import detect_document_words
+from app.services.service import (
+    detect_document_words,
+    list_available_weights,
+    resolve_weight_path,
+)
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
@@ -167,10 +172,17 @@ def _persist_detection_results(
         return None
 
 
+@router.get("/models", response_model=list[WeightModelInfo])
+def get_available_models():
+    """List available YOLO weight files (.pt) for detection."""
+    return list_available_weights()
+
+
 @router.post("/detect", response_model=DetectionResponse)
 def detect_words_in_upload(
     file: UploadFile = File(...),
     conf: float = Query(0.25, ge=0.05, le=0.95, description="YOLO confidence threshold"),
+    model: str | None = Query(None, description="Weight filename from weights directory"),
     db: Session = Depends(get_db),
 ):
     """Upload an image or PDF and run YOLO Khmer word detection."""
@@ -181,6 +193,13 @@ def detect_words_in_upload(
             status_code=400,
             detail=f"Unsupported file format '{ext}'. Allowed: PDF, JPG, PNG.",
         )
+
+    try:
+        resolved_model_path = resolve_weight_path(model)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
 
     uploads_root = Path(UPLOAD_DIR)
     uploads_root.mkdir(parents=True, exist_ok=True)
@@ -196,6 +215,7 @@ def detect_words_in_upload(
             uploads_root=uploads_root,
             original_filename=original_name,
             conf=conf,
+            model_path=resolved_model_path,
         )
     except FileNotFoundError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
@@ -216,6 +236,7 @@ def detect_words_in_upload(
 def detect_words_for_document(
     document_id: int,
     conf: float = Query(0.25, ge=0.05, le=0.95, description="YOLO confidence threshold"),
+    model: str | None = Query(None, description="Weight filename from weights directory"),
     db: Session = Depends(get_db),
 ):
     """Run YOLO Khmer word detection on a previously uploaded document."""
@@ -228,12 +249,16 @@ def detect_words_for_document(
         raise HTTPException(status_code=404, detail="Document file is missing from storage")
 
     try:
+        resolved_model_path = resolve_weight_path(model)
         detection_data = detect_document_words(
             file_path=saved_path,
             uploads_root=Path(UPLOAD_DIR),
             original_filename=doc.filename,
             conf=conf,
+            model_path=resolved_model_path,
         )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except FileNotFoundError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
 

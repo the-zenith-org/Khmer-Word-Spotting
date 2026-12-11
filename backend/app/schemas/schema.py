@@ -94,3 +94,9 @@ class DetectionResponse(BaseModel):
     model_name: str
     pages: list[DetectedPageResult]
 
+
+class WeightModelInfo(BaseModel):
+    name: str
+    size_mb: float
+    is_default: bool
+

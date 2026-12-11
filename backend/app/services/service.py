@@ -9,6 +9,48 @@ _yolo_model: Any = None
 _loaded_model_path: str | None = None
 
 
+def _get_weights_dir() -> Path:
+    """Return the configured directory containing YOLO .pt weight files."""
+    configured = Path(settings.YOLO_WEIGHTS_DIR)
+    if configured.exists():
+        return configured
+    return Path(settings.YOLO_MODEL_PATH).parent
+
+
+def list_available_weights() -> list[dict[str, Any]]:
+    """List available .pt weight files in the weights directory."""
+    weights_dir = _get_weights_dir()
+    if not weights_dir.exists():
+        return []
+
+    default_path = Path(settings.YOLO_MODEL_PATH).resolve()
+    items: list[dict[str, Any]] = []
+    for pt_file in sorted(weights_dir.glob("*.pt"), key=lambda p: p.name.lower()):
+        items.append(
+            {
+                "name": pt_file.name,
+                "size_mb": round(pt_file.stat().st_size / (1024 * 1024), 1),
+                "is_default": pt_file.resolve() == default_path,
+            }
+        )
+    return items
+
+
+def resolve_weight_path(model_name: str | None) -> str | None:
+    """Resolve a weight filename safely within the weights directory."""
+    if not model_name:
+        return None
+
+    clean_name = model_name.strip()
+    if Path(clean_name).name != clean_name or not clean_name.endswith(".pt"):
+        raise ValueError("Invalid model weight filename. Expected a '.pt' filename.")
+
+    candidate = _get_weights_dir() / clean_name
+    if not candidate.exists():
+        raise FileNotFoundError(f"Weight file '{clean_name}' not found in weights directory.")
+    return str(candidate)
+
+
 def get_yolo_model(model_path: str | None = None) -> Any:
     """Lazily load and cache the YOLO word detection model."""
     global _yolo_model, _loaded_model_path

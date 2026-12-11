@@ -90,3 +90,22 @@ def test_detect_endpoint_returns_detections():
     assert data["document_id"] == 1
     assert data["total_detections"] == 1
     assert data["pages"][0]["words"][0]["confidence_score"] == 0.92
+
+
+def test_list_models_endpoint():
+    response = client.get("/api/models")
+    assert response.status_code == 200
+    models = response.json()
+    assert isinstance(models, list)
+    names = {m["name"] for m in models}
+    assert "last.pt" in names
+    assert "best.pt" in names
+
+
+def test_detect_rejects_invalid_model_name():
+    response = client.post(
+        "/api/detect?model=../secret.pt",
+        files={"file": ("sample.png", BytesIO(b"\x89PNG\r\n\x1a\n"), "image/png")},
+    )
+    assert response.status_code == 400
+    assert "Invalid model weight filename" in response.json()["detail"]

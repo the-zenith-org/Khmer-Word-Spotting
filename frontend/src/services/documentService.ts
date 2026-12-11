@@ -1,6 +1,12 @@
 import axios from 'axios';
 import type { WordSpottingResult } from '../types/type';
 
+export interface WeightModelInfo {
+  name: string;
+  size_mb: number;
+  is_default: boolean;
+}
+
 export interface PagePreviewData {
   pageNumber: number;
   imageUrl: string;
@@ -90,10 +96,28 @@ const SAMPLE_KHMER_PAGE_2: WordSpottingResult[] = [
   { id: 24, document_id: 1, page_number: 2, bbox_x1: 420, bbox_y1: 450, bbox_x2: 690, bbox_y2: 484, recognized_text: 'គណៈកម្មការបច្ចេកវិទ្យាព័ត៌មានវិទ្យា', confidence_score: 0.97 },
 ];
 
+const DEFAULT_FALLBACK_MODELS: WeightModelInfo[] = [
+  { name: 'last.pt', size_mb: 83.6, is_default: true },
+  { name: 'best.pt', size_mb: 83.6, is_default: false },
+];
+
+export async function fetchAvailableModels(): Promise<WeightModelInfo[]> {
+  try {
+    const response = await apiClient.get<WeightModelInfo[]>('/api/models', { timeout: 5000 });
+    if (Array.isArray(response.data) && response.data.length > 0) {
+      return response.data;
+    }
+    return DEFAULT_FALLBACK_MODELS;
+  } catch {
+    return DEFAULT_FALLBACK_MODELS;
+  }
+}
+
 export async function processDocumentWorkflow(
   file: File,
   onStageChange: (stageIndex: number) => void,
-  confThreshold: number = 0.25
+  confThreshold: number = 0.25,
+  modelName?: string
 ): Promise<ProcessedResult> {
   const startTime = Date.now();
   const ext = file.name.split('.').pop()?.toLowerCase() || 'pdf';
@@ -108,7 +132,10 @@ export async function processDocumentWorkflow(
     const stageTimer = window.setTimeout(() => onStageChange(2), 350);
 
     const response = await apiClient.post<BackendDetectionResponse>('/api/detect', formData, {
-      params: { conf: confThreshold },
+      params: {
+        conf: confThreshold,
+        ...(modelName ? { model: modelName } : {}),
+      },
       headers: { 'Content-Type': 'multipart/form-data' },
     });
 

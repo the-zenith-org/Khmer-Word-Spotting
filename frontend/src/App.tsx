@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   FileText,
   UploadCloud,
@@ -15,7 +15,12 @@ import {
   ScanText,
   Check,
 } from 'lucide-react';
-import { processDocumentWorkflow, type ProcessedResult } from './services/documentService';
+import {
+  fetchAvailableModels,
+  processDocumentWorkflow,
+  type ProcessedResult,
+  type WeightModelInfo,
+} from './services/documentService';
 import type { WordSpottingResult } from './types/type';
 
 const PROCESSING_STAGES = [
@@ -37,7 +42,22 @@ export default function App() {
   // Processing Progression
   const [currentStage, setCurrentStage] = useState<number>(0);
   const [confThreshold, setConfThreshold] = useState<number>(0.25);
+  const [availableModels, setAvailableModels] = useState<WeightModelInfo[]>([]);
+  const [selectedModel, setSelectedModel] = useState<string>('last.pt');
   const [processedResult, setProcessedResult] = useState<ProcessedResult | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchAvailableModels().then((models) => {
+      if (!active || models.length === 0) return;
+      setAvailableModels(models);
+      const defaultModel = models.find((m) => m.is_default) || models[0];
+      setSelectedModel(defaultModel.name);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Preview State
   const [showPreview, setShowPreview] = useState<boolean>(false);
@@ -130,7 +150,8 @@ export default function App() {
         (stageIdx) => {
           setCurrentStage(stageIdx);
         },
-        confThreshold
+        confThreshold,
+        selectedModel
       );
       setProcessedResult(result);
       setAppState('completed');
@@ -265,6 +286,35 @@ export default function App() {
                     >
                       <X className="w-4 h-4" />
                     </button>
+                  </div>
+
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="text-left">
+                      <label htmlFor="model-select" className="text-xs font-medium text-slate-700">
+                        Detection Model Weights
+                      </label>
+                      <p className="text-[11px] text-slate-500">
+                        Choose which trained checkpoint in <code className="text-slate-700">weights/</code> to run.
+                      </p>
+                    </div>
+                    <select
+                      id="model-select"
+                      value={selectedModel}
+                      onChange={(e) => setSelectedModel(e.target.value)}
+                      className="w-full sm:w-52 bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                    >
+                      {(availableModels.length > 0
+                        ? availableModels
+                        : [
+                            { name: 'last.pt', size_mb: 83.6, is_default: true },
+                            { name: 'best.pt', size_mb: 83.6, is_default: false },
+                          ]
+                      ).map((m) => (
+                        <option key={m.name} value={m.name}>
+                          {m.name} ({m.size_mb} MB){m.is_default ? ' — Default' : ''}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
