@@ -1,12 +1,18 @@
 import re
+import sys
 import time
 import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from app.core.core import settings
+from app.core.core import BASE_DIR, settings
 from PIL import Image
+
+if str(BASE_DIR) not in sys.path:
+    sys.path.append(str(BASE_DIR))
+
+from postprocessing.lexicon import correct_khmer_word
 
 _yolo_model: Any = None
 _loaded_model_path: str | None = None
@@ -208,8 +214,26 @@ def get_crnn_recognizer() -> tuple[Any, list[str], str] | None:
     return _crnn_bundle
 
 
+def _compute_dynamic_padded_crop(
+    box: dict[str, Any],
+    page_width: int,
+    page_height: int,
+) -> tuple[int, int, int, int]:
+    """Compute height-proportional padding with extra bottom margin for Khmer subscripts (coeng)."""
+    box_h = max(1.0, float(box["bbox_y2"]) - float(box["bbox_y1"]))
+    pad_x = max(2, int(round(box_h * 0.08)))
+    pad_top = max(2, int(round(box_h * 0.12)))
+    pad_bottom = max(3, int(round(box_h * 0.18)))
+
+    x1 = max(0, int(box["bbox_x1"]) - pad_x)
+    y1 = max(0, int(box["bbox_y1"]) - pad_top)
+    x2 = min(page_width, int(box["bbox_x2"]) + pad_x)
+    y2 = min(page_height, int(box["bbox_y2"]) + pad_bottom)
+    return x1, y1, x2, y2
+
+
 def _recognize_word_crops(page_img_path: Path, boxes: list[dict[str, Any]]) -> list[str]:
-    """Run width-bucketed CRNN Khmer text recognition on cropped word regions."""
+    """Run width-bucketed CRNN Khmer text recognition on dynamically padded word crops."""
     if not boxes:
         return []
 
@@ -225,10 +249,11 @@ def _recognize_word_crops(page_img_path: Path, boxes: list[dict[str, Any]]) -> l
     indexed_crops: list[tuple[int, torch.Tensor]] = []
 
     for orig_idx, box in enumerate(boxes):
-        x1 = max(0, int(box["bbox_x1"]) - CRNN_MARGIN)
-        y1 = max(0, int(box["bbox_y1"]) - CRNN_MARGIN)
-        x2 = min(page_gray.width, int(box["bbox_x2"]) + CRNN_MARGIN)
-        y2 = min(page_gray.height, int(box["bbox_y2"]) + CRNN_MARGIN)
+        x1, y1, x2, y2 = _compute_dynamic_padded_crop(
+            box=box,
+            page_width=page_gray.width,
+            page_height=page_gray.height,
+        )
         if x2 <= x1 or y2 <= y1:
             crop = Image.new("L", (16, CRNN_HEIGHT), color=255)
         else:
@@ -480,7 +505,10 @@ def detect_document_words(
 
             for box, text in zip(ordered_boxes, recognized_texts):
                 box["recognized_text"] = text
-                box["normalized_text"] = normalize_khmer_text(text)
+                box["normalized_text"] = correct_khmer_word(
+                    text,
+                    lexicon_path=settings.KHMER_LEXICON_PATH,
+                )
 
             total_detections += len(ordered_boxes)
 

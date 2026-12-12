@@ -1,9 +1,11 @@
 from io import BytesIO
 from unittest.mock import patch
 
+from app.core.core import settings
 from app.main import app
-from app.services.service import _sort_boxes_reading_order
+from app.services.service import _compute_dynamic_padded_crop, _sort_boxes_reading_order
 from fastapi.testclient import TestClient
+from postprocessing.lexicon import correct_khmer_word
 
 client = TestClient(app)
 
@@ -97,9 +99,11 @@ def test_list_models_endpoint():
     assert response.status_code == 200
     models = response.json()
     assert isinstance(models, list)
-    names = {m["name"] for m in models}
-    assert "last.pt" in names
-    assert "best.pt" in names
+    ids = {m["id"] for m in models}
+    assert "khmer_word_det" in ids
+    assert "khmer_word_det_v2_words" in ids
+    assert "khmer_word_det_yolo11" in ids
+    assert "khmer_word_det_yolo26" in ids
 
 
 def test_detect_rejects_invalid_model_name():
@@ -108,4 +112,17 @@ def test_detect_rejects_invalid_model_name():
         files={"file": ("sample.png", BytesIO(b"\x89PNG\r\n\x1a\n"), "image/png")},
     )
     assert response.status_code == 400
-    assert "Invalid model weight filename" in response.json()["detail"]
+    assert "Invalid model" in response.json()["detail"]
+
+
+def test_dynamic_bbox_padding_handoff():
+    box = {"bbox_x1": 100.0, "bbox_y1": 50.0, "bbox_x2": 200.0, "bbox_y2": 100.0}
+    x1, y1, x2, y2 = _compute_dynamic_padded_crop(box, page_width=500, page_height=500)
+    assert (x1, y1, x2, y2) == (96, 44, 204, 109)
+    assert (y2 - 100) > (50 - y1)
+
+
+def test_khmer_lexicon_postprocessing():
+    assert correct_khmer_word("កម្ពុជា", settings.KHMER_LEXICON_PATH) == "កម្ពុជា"
+    assert correct_khmer_word("កម្ពុជ", settings.KHMER_LEXICON_PATH) == "កម្ពុជា"
+    assert correct_khmer_word("២០២៦", settings.KHMER_LEXICON_PATH) == "២០២៦"
