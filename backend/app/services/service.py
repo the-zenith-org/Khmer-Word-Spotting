@@ -1,4 +1,7 @@
+import re
 import time
+import unicodedata
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +10,33 @@ from PIL import Image
 
 _yolo_model: Any = None
 _loaded_model_path: str | None = None
+_crnn_bundle: tuple[Any, list[str], str] | None = None
+
+CRNN_HEIGHT = 48
+CRNN_WMAX = 768
+CRNN_MARGIN = 3
+
+
+class JobCancelledError(Exception):
+    """Raised when an active processing job is cancelled by the user."""
+
+TRAINED_MODEL_CATALOG: list[tuple[str, str]] = [
+    ("khmer_word_det", "YOLOv8l • 640px input • max 300 detections"),
+    ("khmer_word_det_v2_words", "YOLOv8l v2 (words) • 640px input • max 300 detections"),
+    ("khmer_word_det_yolo11", "YOLO11 • 1024px input • max 300 detections"),
+    ("khmer_word_det_yolo26", "YOLO26l • 1024px input • max 1000 detections"),
+]
+
+
+def normalize_khmer_text(text: str) -> str:
+    """Normalize Khmer Unicode text for consistent indexing and search."""
+    cleaned = re.sub(r"[\u200b\u200c\u200d\ufeff]", "", text.strip())
+    return unicodedata.normalize("NFC", cleaned)
+
+
+def _get_repo_root() -> Path:
+    """Return the repository root containing trained model directories."""
+    return Path(__file__).resolve().parents[3]
 
 
 def _get_weights_dir() -> Path:
@@ -18,17 +48,41 @@ def _get_weights_dir() -> Path:
 
 
 def list_available_weights() -> list[dict[str, Any]]:
-    """List available .pt weight files in the weights directory."""
+    """List the four trained detection models (or fallback to weights directory)."""
+    repo_root = _get_repo_root()
+    default_path = Path(settings.YOLO_MODEL_PATH).resolve()
+    items: list[dict[str, Any]] = []
+
+    for model_id, description in TRAINED_MODEL_CATALOG:
+        weights_dir = repo_root / model_id / "weights"
+        best_pt = weights_dir / "best.pt"
+        last_pt = weights_dir / "last.pt"
+        pt_file = best_pt if best_pt.exists() else last_pt
+        if pt_file.exists():
+            items.append(
+                {
+                    "id": model_id,
+                    "name": model_id,
+                    "description": description,
+                    "size_mb": round(pt_file.stat().st_size / (1024 * 1024), 1),
+                    "is_default": pt_file.resolve() == default_path
+                    or model_id == "khmer_word_det_v2_words",
+                }
+            )
+
+    if items:
+        return items
+
     weights_dir = _get_weights_dir()
     if not weights_dir.exists():
         return []
 
-    default_path = Path(settings.YOLO_MODEL_PATH).resolve()
-    items: list[dict[str, Any]] = []
     for pt_file in sorted(weights_dir.glob("*.pt"), key=lambda p: p.name.lower()):
         items.append(
             {
+                "id": pt_file.name,
                 "name": pt_file.name,
+                "description": "YOLO detection checkpoint",
                 "size_mb": round(pt_file.stat().st_size / (1024 * 1024), 1),
                 "is_default": pt_file.resolve() == default_path,
             }
@@ -37,13 +91,25 @@ def list_available_weights() -> list[dict[str, Any]]:
 
 
 def resolve_weight_path(model_name: str | None) -> str | None:
-    """Resolve a weight filename safely within the weights directory."""
+    """Resolve a model ID (e.g. 'khmer_word_det_yolo11') or .pt filename safely."""
     if not model_name:
         return None
 
     clean_name = model_name.strip()
-    if Path(clean_name).name != clean_name or not clean_name.endswith(".pt"):
-        raise ValueError("Invalid model weight filename. Expected a '.pt' filename.")
+    if Path(clean_name).name != clean_name:
+        raise ValueError("Invalid model identifier.")
+
+    known_ids = {m_id for m_id, _ in TRAINED_MODEL_CATALOG}
+    if clean_name in known_ids:
+        weights_dir = _get_repo_root() / clean_name / "weights"
+        for candidate_name in ("best.pt", "last.pt"):
+            candidate = weights_dir / candidate_name
+            if candidate.exists():
+                return str(candidate)
+        raise FileNotFoundError(f"Weight file not found for model '{clean_name}'.")
+
+    if not clean_name.endswith(".pt"):
+        raise ValueError("Invalid model identifier. Expected a known model ID or '.pt' filename.")
 
     candidate = _get_weights_dir() / clean_name
     if not candidate.exists():
@@ -59,7 +125,7 @@ def get_yolo_model(model_path: str | None = None) -> Any:
     if not resolved_path.exists():
         raise FileNotFoundError(
             f"YOLO model weights not found at '{resolved_path}'. "
-            "Set YOLO_MODEL_PATH or place last.pt in khmer_word_det_v2_words/weights/."
+            "Set YOLO_MODEL_PATH or place best.pt in the model weights directory."
         )
 
     path_str = str(resolved_path)
@@ -72,15 +138,222 @@ def get_yolo_model(model_path: str | None = None) -> Any:
     return _yolo_model
 
 
+def _build_crnn_model(n_chars: int) -> Any:
+    """Build the CRNN architecture matching khmer_rec_crnn/weights/best.pt."""
+    import torch.nn as nn
+
+    def block(in_ch: int, out_ch: int) -> list[nn.Module]:
+        return [
+            nn.Conv2d(in_ch, out_ch, 3, padding=1, bias=False),
+            nn.BatchNorm2d(out_ch),
+            nn.ReLU(True),
+        ]
+
+    class CRNN(nn.Module):
+        def __init__(self, num_chars: int) -> None:
+            super().__init__()
+            self.cnn = nn.Sequential(
+                *block(1, 64),
+                nn.MaxPool2d(2),
+                *block(64, 128),
+                nn.MaxPool2d(2),
+                *block(128, 256),
+                *block(256, 256),
+                nn.MaxPool2d((2, 1)),
+                *block(256, 384),
+                *block(384, 384),
+                nn.MaxPool2d((2, 1)),
+            )
+            self.proj = nn.Linear(384 * 3, 384)
+            self.rnn = nn.LSTM(
+                384,
+                256,
+                num_layers=2,
+                bidirectional=True,
+                batch_first=True,
+                dropout=0.2,
+            )
+            self.out = nn.Linear(512, num_chars + 1)
+
+        def forward(self, x: Any) -> Any:
+            feat = self.cnn(x)
+            b, c, h, t = feat.shape
+            seq = self.proj(feat.permute(0, 3, 1, 2).reshape(b, t, c * h))
+            seq, _ = self.rnn(seq)
+            return self.out(seq)
+
+    return CRNN(n_chars)
+
+
+def get_crnn_recognizer() -> tuple[Any, list[str], str] | None:
+    """Lazily load and cache the Khmer CRNN text recognition model if available."""
+    global _crnn_bundle
+
+    if _crnn_bundle is not None:
+        return _crnn_bundle
+
+    crnn_path = Path(settings.CRNN_MODEL_PATH)
+    if not crnn_path.exists():
+        return None
+
+    import torch
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    ckpt = torch.load(str(crnn_path), map_location="cpu", weights_only=True)
+    chars: list[str] = list(ckpt["chars"])
+    model = _build_crnn_model(len(chars)).to(device)
+    model.load_state_dict(ckpt["model"])
+    model.eval()
+    _crnn_bundle = (model, chars, device)
+    return _crnn_bundle
+
+
+def _recognize_word_crops(page_img_path: Path, boxes: list[dict[str, Any]]) -> list[str]:
+    """Run width-bucketed CRNN Khmer text recognition on cropped word regions."""
+    if not boxes:
+        return []
+
+    bundle = get_crnn_recognizer()
+    if bundle is None:
+        return [b.get("label", "khmer_word") for b in boxes]
+
+    import numpy as np
+    import torch
+
+    model, chars, device = bundle
+    page_gray = Image.open(page_img_path).convert("L")
+    indexed_crops: list[tuple[int, torch.Tensor]] = []
+
+    for orig_idx, box in enumerate(boxes):
+        x1 = max(0, int(box["bbox_x1"]) - CRNN_MARGIN)
+        y1 = max(0, int(box["bbox_y1"]) - CRNN_MARGIN)
+        x2 = min(page_gray.width, int(box["bbox_x2"]) + CRNN_MARGIN)
+        y2 = min(page_gray.height, int(box["bbox_y2"]) + CRNN_MARGIN)
+        if x2 <= x1 or y2 <= y1:
+            crop = Image.new("L", (16, CRNN_HEIGHT), color=255)
+        else:
+            crop = page_gray.crop((x1, y1, x2, y2))
+
+        w, h = crop.size
+        nw = max(16, min(CRNN_WMAX, round(w * CRNN_HEIGHT / max(h, 1))))
+        arr = np.asarray(crop.resize((nw, CRNN_HEIGHT), Image.BICUBIC), dtype=np.float32) / 255.0
+        norm = (arr - 0.5) / 0.5
+        indexed_crops.append((orig_idx, torch.from_numpy(norm)[None]))
+
+    # Sort by width so similarly sized words are batched together, minimizing padding waste
+    indexed_crops.sort(key=lambda item: item[1].shape[-1])
+
+    recognized = [""] * len(boxes)
+    batch_size = 32
+    with torch.inference_mode():
+        for start in range(0, len(indexed_crops), batch_size):
+            chunk = indexed_crops[start : start + batch_size]
+            widths = [t.shape[-1] for _, t in chunk]
+            max_w = (max(widths) + 3) // 4 * 4
+            batch_tensor = torch.ones(len(chunk), 1, CRNN_HEIGHT, max_w)
+            for idx, (_, tensor) in enumerate(chunk):
+                batch_tensor[idx, :, :, : tensor.shape[-1]] = tensor
+            lengths = torch.tensor(widths) // 4
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
+                logits = model(batch_tensor.to(device)).float()
+            best = logits.argmax(-1).cpu().tolist()
+            for (orig_idx, _), seq, seq_len in zip(chunk, best, lengths.tolist()):
+                chars_out: list[str] = []
+                prev = 0
+                for k in seq[:seq_len]:
+                    if k != prev and k != 0 and k - 1 < len(chars):
+                        chars_out.append(chars[k - 1])
+                    prev = k
+                recognized[orig_idx] = "".join(chars_out)
+
+    return recognized
+
+
 def _sort_boxes_reading_order(boxes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Sort bounding boxes roughly top-to-bottom, left-to-right and assign 1-based IDs."""
-    sorted_boxes = sorted(
+    """Group detected boxes into lines, sort left-to-right, and assign IDs and line numbers."""
+    if not boxes:
+        return []
+
+    # Sort initially by vertical center then horizontal start
+    by_y = sorted(
         boxes,
-        key=lambda b: (round(b["bbox_y1"] / 15), b["bbox_x1"]),
+        key=lambda b: ((b["bbox_y1"] + b["bbox_y2"]) / 2.0, b["bbox_x1"]),
     )
-    for idx, box in enumerate(sorted_boxes, start=1):
-        box["id"] = idx
-    return sorted_boxes
+
+    lines: list[list[dict[str, Any]]] = []
+    line_centers: list[float] = []
+    line_heights: list[float] = []
+
+    for box in by_y:
+        cy = (box["bbox_y1"] + box["bbox_y2"]) / 2.0
+        bh = max(box["bbox_y2"] - box["bbox_y1"], 10.0)
+
+        matched_idx = None
+        for idx, (lcy, lh) in enumerate(zip(line_centers, line_heights)):
+            tolerance = max(12.0, min(lh, bh) * 0.55)
+            if abs(cy - lcy) <= tolerance:
+                matched_idx = idx
+                break
+
+        if matched_idx is None:
+            lines.append([box])
+            line_centers.append(cy)
+            line_heights.append(bh)
+        else:
+            lines[matched_idx].append(box)
+            n = len(lines[matched_idx])
+            line_centers[matched_idx] = (line_centers[matched_idx] * (n - 1) + cy) / n
+            line_heights[matched_idx] = (line_heights[matched_idx] * (n - 1) + bh) / n
+
+    # Sort lines top-to-bottom, and words within each line left-to-right
+    ordered_lines = [sorted(line, key=lambda b: b["bbox_x1"]) for _, line in sorted(zip(line_centers, lines))]
+
+    ordered: list[dict[str, Any]] = []
+    global_id = 1
+    for line_num, line in enumerate(ordered_lines, start=1):
+        for word_idx, box in enumerate(line, start=1):
+            box["id"] = global_id
+            box["line_number"] = line_num
+            box["word_index"] = word_idx
+            ordered.append(box)
+            global_id += 1
+
+    return ordered
+
+
+def get_pdf_page_count(file_path: Path) -> int:
+    """Validate a PDF file and return its total page count."""
+    import fitz
+
+    with fitz.open(file_path) as doc:
+        if doc.page_count < 1:
+            raise ValueError("The uploaded PDF has no pages.")
+        return doc.page_count
+
+
+def render_pdf_page_image(
+    file_path: Path,
+    pages_dir: Path,
+    file_stem: str,
+    page_number: int,
+) -> tuple[Path, int, int]:
+    """Render a specific 1-based PDF page to PNG if not already rendered."""
+    import fitz
+
+    pages_dir.mkdir(parents=True, exist_ok=True)
+    out_path = pages_dir / f"{file_stem}_page_{page_number}.png"
+
+    if out_path.exists():
+        with Image.open(out_path) as img:
+            return out_path, img.width, img.height
+
+    with fitz.open(file_path) as doc:
+        if page_number < 1 or page_number > doc.page_count:
+            raise ValueError(f"Page {page_number} is out of range (1..{doc.page_count}).")
+        page = doc[page_number - 1]
+        pix = page.get_pixmap(dpi=settings.PDF_RENDER_DPI)
+        pix.save(str(out_path))
+        return out_path, pix.width, pix.height
 
 
 def _prepare_page_images(
@@ -103,10 +376,14 @@ def _prepare_page_images(
         rendered: list[tuple[int, Path, int, int]] = []
         with fitz.open(file_path) as doc:
             for page_index, page in enumerate(doc, start=1):
-                pix = page.get_pixmap(dpi=200)
                 out_path = pages_dir / f"{file_stem}_page_{page_index}.png"
-                pix.save(str(out_path))
-                rendered.append((page_index, out_path, pix.width, pix.height))
+                if out_path.exists():
+                    with Image.open(out_path) as img:
+                        rendered.append((page_index, out_path, img.width, img.height))
+                else:
+                    pix = page.get_pixmap(dpi=settings.PDF_RENDER_DPI)
+                    pix.save(str(out_path))
+                    rendered.append((page_index, out_path, pix.width, pix.height))
         return rendered
 
     raise ValueError(f"Unsupported file format: {ext}")
@@ -118,10 +395,18 @@ def detect_document_words(
     original_filename: str,
     conf: float | None = None,
     model_path: str | None = None,
+    on_progress: Callable[[str, int, int, int], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
-    """Run YOLO Khmer word detection across all pages of an image or PDF document."""
+    """Run batched YOLO Khmer word detection + width-bucketed CRNN recognition."""
     start_time = time.perf_counter()
     conf_threshold = conf if conf is not None else settings.DETECTION_CONF_THRESHOLD
+
+    if should_cancel and should_cancel():
+        raise JobCancelledError("Processing cancelled by user.")
+
+    if on_progress:
+        on_progress("PDF Page Extraction", 15, 0, 1)
 
     model = get_yolo_model(model_path=model_path)
     pages_dir = uploads_root / "pages"
@@ -130,53 +415,88 @@ def detect_document_words(
         pages_dir=pages_dir,
         file_stem=file_path.stem,
     )
-
+    total_pages = len(page_images)
     pages_output: list[dict[str, Any]] = []
     total_detections = 0
 
-    for page_number, page_img_path, width, height in page_images:
-        results = model.predict(
-            source=str(page_img_path),
+    import torch
+
+    use_half = torch.cuda.is_available()
+    batch_size = max(1, settings.YOLO_BATCH_SIZE)
+
+    for batch_start in range(0, total_pages, batch_size):
+        if should_cancel and should_cancel():
+            raise JobCancelledError("Processing cancelled by user.")
+
+        batch = page_images[batch_start : batch_start + batch_size]
+        first_page_num = batch[0][0]
+        if on_progress:
+            base_pct = 20 + int(((first_page_num - 1) / max(total_pages, 1)) * 60)
+            on_progress("Khmer Text Detection", base_pct, first_page_num, total_pages)
+
+        results_list = model.predict(
+            source=[str(p[1]) for p in batch],
             conf=conf_threshold,
             iou=settings.DETECTION_IOU_THRESHOLD,
             max_det=settings.DETECTION_MAX_DET,
+            half=use_half,
             verbose=False,
         )
 
-        raw_boxes: list[dict[str, Any]] = []
-        if results and results[0].boxes is not None:
-            names = results[0].names or {}
-            for box in results[0].boxes:
-                x1, y1, x2, y2 = box.xyxy[0].tolist()
-                score = float(box.conf[0].item())
-                cls_id = int(box.cls[0].item()) if box.cls is not None else 0
-                label = str(names.get(cls_id, "word"))
+        for (page_number, page_img_path, width, height), res in zip(batch, results_list):
+            if should_cancel and should_cancel():
+                raise JobCancelledError("Processing cancelled by user.")
+            raw_boxes: list[dict[str, Any]] = []
+            if res.boxes is not None:
+                names = res.names or {}
+                for box in res.boxes:
+                    x1, y1, x2, y2 = box.xyxy[0].tolist()
+                    score = float(box.conf[0].item())
+                    cls_id = int(box.cls[0].item()) if box.cls is not None else 0
+                    label = str(names.get(cls_id, "khmer_word"))
 
-                raw_boxes.append(
-                    {
-                        "id": 0,
-                        "bbox_x1": round(x1, 2),
-                        "bbox_y1": round(y1, 2),
-                        "bbox_x2": round(x2, 2),
-                        "bbox_y2": round(y2, 2),
-                        "confidence_score": round(score, 4),
-                        "label": label,
-                    }
-                )
+                    raw_boxes.append(
+                        {
+                            "id": 0,
+                            "line_number": 1,
+                            "word_index": 1,
+                            "bbox_x1": round(x1, 2),
+                            "bbox_y1": round(y1, 2),
+                            "bbox_x2": round(x2, 2),
+                            "bbox_y2": round(y2, 2),
+                            "confidence_score": round(score, 4),
+                            "label": label,
+                            "recognized_text": "",
+                            "normalized_text": "",
+                        }
+                    )
 
-        ordered_boxes = _sort_boxes_reading_order(raw_boxes)
-        total_detections += len(ordered_boxes)
+            if on_progress:
+                rec_pct = 20 + int(((page_number - 0.5) / max(total_pages, 1)) * 60)
+                on_progress("Khmer Text Recognition", rec_pct, page_number, total_pages)
 
-        rel_path = page_img_path.relative_to(uploads_root).as_posix()
-        pages_output.append(
-            {
-                "page_number": page_number,
-                "image_url": f"/uploads/{rel_path}",
-                "width": width,
-                "height": height,
-                "words": ordered_boxes,
-            }
-        )
+            ordered_boxes = _sort_boxes_reading_order(raw_boxes)
+            recognized_texts = _recognize_word_crops(page_img_path, ordered_boxes)
+
+            for box, text in zip(ordered_boxes, recognized_texts):
+                box["recognized_text"] = text
+                box["normalized_text"] = normalize_khmer_text(text)
+
+            total_detections += len(ordered_boxes)
+
+            rel_path = page_img_path.relative_to(uploads_root).as_posix()
+            pages_output.append(
+                {
+                    "page_number": page_number,
+                    "image_url": f"/uploads/{rel_path}",
+                    "width": width,
+                    "height": height,
+                    "words": ordered_boxes,
+                }
+            )
+
+    if on_progress:
+        on_progress("Word and Line Extraction", 85, total_pages, total_pages)
 
     duration_seconds = round(time.perf_counter() - start_time, 2)
     resolved_model = Path(model_path or settings.YOLO_MODEL_PATH)
@@ -185,7 +505,7 @@ def detect_document_words(
         "document_id": None,
         "document_name": original_filename,
         "file_type": file_path.suffix.lstrip(".").upper(),
-        "total_pages": len(pages_output),
+        "total_pages": total_pages,
         "total_detections": total_detections,
         "duration_seconds": duration_seconds,
         "model_name": f"{resolved_model.parent.parent.name}/{resolved_model.name}",
