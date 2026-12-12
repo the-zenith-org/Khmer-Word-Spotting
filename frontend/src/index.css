@@ -1,8 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  font-family: "Inter", "Kantumruy Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  font-family: "Noto Sans Khmer", "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   color-scheme: light;
+}
+
+/* Slightly larger base font size in Khmer mode to match Latin visual scale */
+html[lang="km"] {
+  font-size: 18px;
+}
+
+html[lang="en"] {
+  font-size: 16px;
 }
 
 * {
@@ -13,8 +22,30 @@ body {
   margin: 0;
   background-color: #f8fafc;
   color: #0f172a;
+  line-height: 1.7;
+  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Keep Khmer vowel marks and subscripts (coeng) unclipped in headings and buttons */
+h1,
+h2,
+h3,
+h4 {
+  line-height: 1.38;
+  letter-spacing: 0;
+}
+
+p,
+li,
+td,
+th,
+input,
+textarea,
+select,
+button {
+  letter-spacing: 0;
 }
 
 /* Custom subtle scrollbar */
