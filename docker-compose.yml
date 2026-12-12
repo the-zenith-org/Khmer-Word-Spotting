@@ -37,10 +37,17 @@ services:
       - POSTGRES_USER=${POSTGRES_USER:-postgres}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
       - POSTGRES_DB=${POSTGRES_DB:-app_db}
-      - YOLO_MODEL_PATH=/app/khmer_word_det_v2_words/weights/last.pt
+      - YOLO_MODEL_PATH=/app/khmer_word_det_v2_words/weights/best.pt
+      - CRNN_MODEL_PATH=/app/khmer_rec_crnn/weights/best.pt
+      - KHMER_LEXICON_PATH=/app/postprocessing/khmer_lexicon.txt
     volumes:
       - ./backend:/app
+      - ./khmer_word_det:/app/khmer_word_det:ro
       - ./khmer_word_det_v2_words:/app/khmer_word_det_v2_words:ro
+      - ./khmer_word_det_yolo11:/app/khmer_word_det_yolo11:ro
+      - ./khmer_word_det_yolo26:/app/khmer_word_det_yolo26:ro
+      - ./khmer_rec_crnn:/app/khmer_rec_crnn:ro
+      - ./postprocessing:/app/postprocessing:ro
     depends_on:
       db:
         condition: service_healthy

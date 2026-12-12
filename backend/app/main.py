@@ -1,7 +1,7 @@
 import os
 
 from app.api.api import router as api_router
-from app.core.core import settings
+from app.core.core import BACKEND_DIR, settings
 from app.db.db import engine
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,7 +24,7 @@ app.add_middleware(
 )
 
 # Static file serving for uploaded files
-uploads_dir = os.path.join(os.getcwd(), "uploads")
+uploads_dir = str(BACKEND_DIR / "uploads")
 os.makedirs(uploads_dir, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=uploads_dir), name="uploads")
 

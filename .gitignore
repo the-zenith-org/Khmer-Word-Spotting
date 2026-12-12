@@ -26,3 +26,9 @@ models/khmer_word_det/*
 !models/khmer_word_det/*.png
 
 graphify-out/
+
+khmer_rec_crnn/
+khmer_word_det/
+khmer_word_det_v2_words/
+khmer_word_det_yolo11/
+khmer_word_det_yolo26/

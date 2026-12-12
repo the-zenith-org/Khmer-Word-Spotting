@@ -1,0 +1,51 @@
+{
+  "detection": [
+    {
+      "model": "khmer_word_det",
+      "imgsz": 640,
+      "epoch": 98,
+      "precision": 0.991,
+      "recall": 0.9892,
+      "f1": 0.9901,
+      "map50": 0.9932,
+      "map50_95": 0.9829
+    },
+    {
+      "model": "khmer_word_det_v2_words",
+      "imgsz": 640,
+      "epoch": 26,
+      "precision": 0.9816,
+      "recall": 0.9676,
+      "f1": 0.9745,
+      "map50": 0.9807,
+      "map50_95": 0.9326
+    },
+    {
+      "model": "khmer_word_det_yolo11",
+      "imgsz": 1024,
+      "epoch": 49,
+      "precision": 0.9849,
+      "recall": 0.9693,
+      "f1": 0.977,
+      "map50": 0.9828,
+      "map50_95": 0.9508
+    },
+    {
+      "model": "khmer_word_det_yolo26",
+      "imgsz": 1024,
+      "epoch": 54,
+      "precision": 0.9855,
+      "recall": 0.9663,
+      "f1": 0.9758,
+      "map50": 0.9917,
+      "map50_95": 0.9516
+    }
+  ],
+  "recognition": {
+    "model": "khmer_rec_crnn/weights/best.pt",
+    "epoch": 30,
+    "val_cer": 0.0007,
+    "val_wer_approx": 0.0073,
+    "val_exact_acc": 0.9927
+  }
+}
