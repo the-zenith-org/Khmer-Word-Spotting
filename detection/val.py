@@ -13,4 +13,6 @@ p.add_argument("--device", default="0")
 a = p.parse_args()
 
 m = YOLO(a.weights).val(data=make_data_yaml(a.data_dir), split=a.split, imgsz=a.imgsz, device=a.device, iou=0.5)
-print(f"P={m.box.mp:.3f} R={m.box.mr:.3f} mAP50={m.box.map50:.3f}")
+p_val, r_val = float(m.box.mp), float(m.box.mr)
+f1_val = (2 * p_val * r_val / (p_val + r_val)) if (p_val + r_val) > 0 else 0.0
+print(f"P={p_val:.3f} R={r_val:.3f} F1={f1_val:.3f} mAP50={m.box.map50:.3f}")
