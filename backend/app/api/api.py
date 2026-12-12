@@ -1,6 +1,6 @@
 import os
 import shutil
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -542,7 +542,7 @@ def _run_processing_job(job_id: int, document_id: int, model_id: str, conf: floa
         job.progress = 100
         job.current_page = detection_data["total_pages"]
         job.total_pages = detection_data["total_pages"]
-        job.completed_at = datetime.now(timezone.utc)
+        job.completed_at = datetime.now(UTC)
         db.commit()
     except JobCancelledError:
         db.rollback()
@@ -551,7 +551,7 @@ def _run_processing_job(job_id: int, document_id: int, model_id: str, conf: floa
         if job:
             job.job_status = "cancelled"
             job.processing_stage = "Cancelled"
-            job.completed_at = datetime.now(timezone.utc)
+            job.completed_at = datetime.now(UTC)
         if doc:
             doc.status = "cancelled"
         db.commit()
@@ -562,7 +562,7 @@ def _run_processing_job(job_id: int, document_id: int, model_id: str, conf: floa
         if job:
             job.job_status = "failed"
             job.error_message = str(e)
-            job.completed_at = datetime.now(timezone.utc)
+            job.completed_at = datetime.now(UTC)
         if doc:
             doc.status = "failed"
             doc.error_message = str(e)
@@ -606,7 +606,7 @@ def start_document_processing(
         progress=5,
         current_page=0,
         total_pages=doc.total_pages,
-        started_at=datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
     )
     db.add(job)
     db.commit()
@@ -671,7 +671,7 @@ def cancel_processing_job(job_id: int, db: Session = Depends(get_db)):
         _cancelled_jobs.add(job_id)
         job.job_status = "cancelled"
         job.processing_stage = "Cancelled"
-        job.completed_at = datetime.now(timezone.utc)
+        job.completed_at = datetime.now(UTC)
         if doc:
             doc.status = "cancelled"
         db.commit()
