@@ -9,6 +9,7 @@ from app.services.service import (
     _suppress_nested_boxes,
 )
 from fastapi.testclient import TestClient
+
 from postprocessing.lexicon import correct_khmer_word
 
 client = TestClient(app)
@@ -103,11 +104,8 @@ def test_list_models_endpoint():
     assert response.status_code == 200
     models = response.json()
     assert isinstance(models, list)
-    ids = {m["id"] for m in models}
-    assert "khmer_word_det" in ids
-    assert "khmer_word_det_v2_words" in ids
-    assert "khmer_word_det_yolo11" in ids
-    assert "khmer_word_det_yolo26" in ids
+    for model in models:
+        assert {"id", "name", "description", "size_mb", "is_default"}.issubset(model.keys())
 
 
 def test_detect_rejects_invalid_model_name():

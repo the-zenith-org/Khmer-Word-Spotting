@@ -146,7 +146,7 @@ def get_yolo_model(model_path: str | None = None) -> Any:
 
 def _build_crnn_model(n_chars: int) -> Any:
     """Build the CRNN architecture matching khmer_rec_crnn/weights/best.pt."""
-    import torch.nn as nn
+    from torch import nn
 
     def block(in_ch: int, out_ch: int) -> list[nn.Module]:
         return [
@@ -221,9 +221,9 @@ def _compute_dynamic_padded_crop(
 ) -> tuple[int, int, int, int]:
     """Compute height-proportional padding with extra bottom margin for Khmer subscripts (coeng)."""
     box_h = max(1.0, float(box["bbox_y2"]) - float(box["bbox_y1"]))
-    pad_x = max(2, int(round(box_h * 0.08)))
-    pad_top = max(2, int(round(box_h * 0.12)))
-    pad_bottom = max(3, int(round(box_h * 0.18)))
+    pad_x = max(2, round(box_h * 0.08))
+    pad_top = max(2, round(box_h * 0.12))
+    pad_bottom = max(3, round(box_h * 0.18))
 
     x1 = max(0, int(box["bbox_x1"]) - pad_x)
     y1 = max(0, int(box["bbox_y1"]) - pad_top)

@@ -1,9 +1,10 @@
-from datetime import datetime
 import os
-from pathlib import Path
 import shutil
+from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
 
+from app.core.core import BACKEND_DIR
 from app.db.db import Base, SessionLocal, engine, get_db
 from app.models.model import Document, ProcessingJob, WordSpottingResult
 from app.schemas.schema import (
@@ -61,7 +62,7 @@ try:
 except Exception as e:  # noqa: BLE001
     print(f"[Database Warning] Table creation skipped or deferred: {e}")
 
-UPLOAD_DIR = os.path.join(os.getcwd(), "uploads")
+UPLOAD_DIR = str(BACKEND_DIR / "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 
@@ -154,7 +155,7 @@ def upload_document(file: UploadFile = File(...), db: Session = Depends(get_db))
     if ext == ".pdf":
         try:
             total_pages = get_pdf_page_count(saved_path)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             saved_path.unlink(missing_ok=True)
             raise HTTPException(
                 status_code=400,
@@ -404,7 +405,6 @@ def search_keywords(
             joined_raw = " ".join(w.recognized_text for w in line_words)
             if normalized_q in joined_norm:
                 first_w = line_words[0]
-                last_w = line_words[-1]
                 output.append(
                     SearchResultItem(
                         word_id=first_w.id,
@@ -542,7 +542,7 @@ def _run_processing_job(job_id: int, document_id: int, model_id: str, conf: floa
         job.progress = 100
         job.current_page = detection_data["total_pages"]
         job.total_pages = detection_data["total_pages"]
-        job.completed_at = datetime.utcnow()
+        job.completed_at = datetime.now(timezone.utc)
         db.commit()
     except JobCancelledError:
         db.rollback()
@@ -551,7 +551,7 @@ def _run_processing_job(job_id: int, document_id: int, model_id: str, conf: floa
         if job:
             job.job_status = "cancelled"
             job.processing_stage = "Cancelled"
-            job.completed_at = datetime.utcnow()
+            job.completed_at = datetime.now(timezone.utc)
         if doc:
             doc.status = "cancelled"
         db.commit()
@@ -562,7 +562,7 @@ def _run_processing_job(job_id: int, document_id: int, model_id: str, conf: floa
         if job:
             job.job_status = "failed"
             job.error_message = str(e)
-            job.completed_at = datetime.utcnow()
+            job.completed_at = datetime.now(timezone.utc)
         if doc:
             doc.status = "failed"
             doc.error_message = str(e)
@@ -606,7 +606,7 @@ def start_document_processing(
         progress=5,
         current_page=0,
         total_pages=doc.total_pages,
-        started_at=datetime.utcnow(),
+        started_at=datetime.now(timezone.utc),
     )
     db.add(job)
     db.commit()
@@ -671,7 +671,7 @@ def cancel_processing_job(job_id: int, db: Session = Depends(get_db)):
         _cancelled_jobs.add(job_id)
         job.job_status = "cancelled"
         job.processing_stage = "Cancelled"
-        job.completed_at = datetime.utcnow()
+        job.completed_at = datetime.now(timezone.utc)
         if doc:
             doc.status = "cancelled"
         db.commit()
