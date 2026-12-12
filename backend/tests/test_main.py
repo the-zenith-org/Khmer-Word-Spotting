@@ -103,9 +103,11 @@ def test_list_models_endpoint():
     assert response.status_code == 200
     models = response.json()
     assert isinstance(models, list)
-    names = {m["name"] for m in models}
-    assert "last.pt" in names
-    assert "best.pt" in names
+    ids = {m["id"] for m in models}
+    assert "khmer_word_det" in ids
+    assert "khmer_word_det_v2_words" in ids
+    assert "khmer_word_det_yolo11" in ids
+    assert "khmer_word_det_yolo26" in ids
 
 
 def test_detect_rejects_invalid_model_name():
