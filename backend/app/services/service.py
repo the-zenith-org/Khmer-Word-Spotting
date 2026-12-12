@@ -269,6 +269,56 @@ def _recognize_word_crops(page_img_path: Path, boxes: list[dict[str, Any]]) -> l
     return recognized
 
 
+def _box_area(box: dict[str, Any]) -> float:
+    return max(0.0, float(box["bbox_x2"]) - float(box["bbox_x1"])) * max(
+        0.0, float(box["bbox_y2"]) - float(box["bbox_y1"])
+    )
+
+
+def _suppress_nested_boxes(
+    boxes: list[dict[str, Any]],
+    ios_threshold: float = 0.65,
+) -> list[dict[str, Any]]:
+    """Remove redundant nested sub-word boxes that overlap a compound word box."""
+    if len(boxes) <= 1:
+        return boxes
+
+    by_area_desc = sorted(boxes, key=lambda b: (_box_area(b), b["confidence_score"]), reverse=True)
+    kept: list[dict[str, Any]] = []
+
+    for candidate in by_area_desc:
+        cand_area = _box_area(candidate)
+        if cand_area <= 0:
+            continue
+
+        suppressed = False
+        to_replace: list[int] = []
+
+        for idx, existing in enumerate(kept):
+            ix1 = max(candidate["bbox_x1"], existing["bbox_x1"])
+            iy1 = max(candidate["bbox_y1"], existing["bbox_y1"])
+            ix2 = min(candidate["bbox_x2"], existing["bbox_x2"])
+            iy2 = min(candidate["bbox_y2"], existing["bbox_y2"])
+            if ix2 <= ix1 or iy2 <= iy1:
+                continue
+
+            inter_area = (ix2 - ix1) * (iy2 - iy1)
+            min_area = min(cand_area, _box_area(existing))
+            if min_area > 0 and (inter_area / min_area) >= ios_threshold:
+                if candidate["confidence_score"] - existing["confidence_score"] > 0.15:
+                    to_replace.append(idx)
+                else:
+                    suppressed = True
+                    break
+
+        if not suppressed:
+            for idx in reversed(to_replace):
+                kept.pop(idx)
+            kept.append(candidate)
+
+    return kept
+
+
 def _sort_boxes_reading_order(boxes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Group detected boxes into lines, sort left-to-right, and assign IDs and line numbers."""
     if not boxes:
@@ -475,7 +525,8 @@ def detect_document_words(
                 rec_pct = 20 + int(((page_number - 0.5) / max(total_pages, 1)) * 60)
                 on_progress("Khmer Text Recognition", rec_pct, page_number, total_pages)
 
-            ordered_boxes = _sort_boxes_reading_order(raw_boxes)
+            deduped_boxes = _suppress_nested_boxes(raw_boxes)
+            ordered_boxes = _sort_boxes_reading_order(deduped_boxes)
             recognized_texts = _recognize_word_crops(page_img_path, ordered_boxes)
 
             for box, text in zip(ordered_boxes, recognized_texts):
