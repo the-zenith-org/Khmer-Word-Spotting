@@ -1,5 +1,6 @@
 from io import BytesIO
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from app.core.core import settings
 from app.main import app
@@ -106,6 +107,61 @@ def test_list_models_endpoint():
     assert isinstance(models, list)
     for model in models:
         assert {"id", "name", "description", "size_mb", "is_default"}.issubset(model.keys())
+
+
+def test_model_paths_resolve_from_models_directory(tmp_path, monkeypatch):
+    from app.services import service
+
+    weight_paths = {}
+    for model_id, _ in service.TRAINED_MODEL_CATALOG:
+        weight_path = (
+            tmp_path / "models" / model_id / model_id / "weights" / "best.pt"
+        )
+        weight_path.parent.mkdir(parents=True)
+        weight_path.touch()
+        weight_paths[model_id] = weight_path
+
+    monkeypatch.setattr(service, "_get_repo_root", lambda: tmp_path)
+    default_model_id = "khmer_word_det_yolo26"
+    monkeypatch.setattr(
+        service.settings,
+        "YOLO_MODEL_PATH",
+        str(weight_paths[default_model_id]),
+    )
+
+    available = service.list_available_weights()
+    assert {model["id"] for model in available} == set(weight_paths)
+    assert {
+        model["id"] for model in available if model["is_default"]
+    } == {default_model_id}
+    for model_id, expected_path in weight_paths.items():
+        assert service.resolve_weight_path(model_id) == str(expected_path)
+
+
+def test_detection_uses_model_specific_inference_settings(tmp_path, monkeypatch):
+    from app.services import service
+
+    uploads_root = tmp_path / "uploads"
+    page_path = uploads_root / "pages" / "page.png"
+    model = Mock()
+    model.predict.return_value = [SimpleNamespace(boxes=None)]
+    monkeypatch.setattr(service, "get_yolo_model", lambda model_path=None: model)
+    monkeypatch.setattr(
+        service,
+        "_prepare_page_images",
+        lambda **kwargs: [(1, page_path, 100, 100)],
+    )
+
+    for model_id, expected_config in service.MODEL_INFERENCE_CONFIG.items():
+        model_path = tmp_path / "models" / model_id / "weights" / "best.pt"
+        service.detect_document_words(
+            file_path=tmp_path / "document.pdf",
+            uploads_root=uploads_root,
+            original_filename="document.pdf",
+            model_path=str(model_path),
+        )
+        predict_kwargs = model.predict.call_args.kwargs
+        assert (predict_kwargs["imgsz"], predict_kwargs["max_det"]) == expected_config
 
 
 def test_detect_rejects_invalid_model_name():

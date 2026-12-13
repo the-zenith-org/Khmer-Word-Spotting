@@ -155,12 +155,16 @@ const MAX_CACHED_PAGES = 25;
 
 export async function fetchDocumentPage(
   documentId: number,
-  pageNumber: number
+  pageNumber: number,
+  forceRefresh: boolean = false
 ): Promise<DocumentPageData> {
   const cacheKey = `${documentId}:${pageNumber}`;
   const cached = pageCache.get(cacheKey);
-  if (cached) {
+  if (cached && !forceRefresh) {
     return cached;
+  }
+  if (forceRefresh) {
+    pageCache.delete(cacheKey);
   }
 
   try {
