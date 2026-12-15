@@ -40,6 +40,7 @@ export default function ViewerPage() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const matchedLineRef = useRef<HTMLDivElement>(null);
+  const imageRetryAttempted = useRef(false);
 
   useEffect(() => {
     if (!loading && matchedLineRef.current) {
@@ -52,6 +53,7 @@ export default function ViewerPage() {
     if (!docId) return;
 
     let active = true;
+    imageRetryAttempted.current = false;
     fetchDocumentPage(docId, pageNum)
       .then((data) => {
         if (!active) return;
@@ -76,6 +78,32 @@ export default function ViewerPage() {
       active = false;
     };
   }, [documentId, pageNum, targetWordId]);
+
+  const handlePageImageError = () => {
+    const docId = Number(documentId);
+    if (!docId) return;
+    if (imageRetryAttempted.current) {
+      setErrorMessage(
+        t('The page image could not be loaded. Please try again later.', 'មិនអាចផ្ទុករូបភាពទំព័របានទេ។ សូមព្យាយាមម្តងទៀតនៅពេលក្រោយ។')
+      );
+      return;
+    }
+
+    imageRetryAttempted.current = true;
+    fetchDocumentPage(docId, pageNum, true)
+      .then((data) => {
+        setPageData({
+          ...data,
+          image_url: `${data.image_url}${data.image_url.includes('?') ? '&' : '?'}_=${Date.now()}`,
+        });
+        setErrorMessage('');
+      })
+      .catch((err: unknown) => {
+        setErrorMessage(
+          err instanceof Error ? err.message : 'Unable to reload page image.'
+        );
+      });
+  };
 
   const linesMap = useMemo(() => {
     const map = new Map<number, WordSpottingResult[]>();
@@ -274,6 +302,8 @@ export default function ViewerPage() {
                   src={pageData.image_url}
                   alt={`${pageData.filename} page ${pageData.page_number}`}
                   className="block w-full h-auto"
+                  onError={handlePageImageError}
+                  onLoad={() => setErrorMessage('')}
                 />
 
                 {pageData.words

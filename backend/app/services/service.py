@@ -33,6 +33,13 @@ TRAINED_MODEL_CATALOG: list[tuple[str, str]] = [
     ("khmer_word_det_yolo26", "YOLO26l • 1024px input • max 1000 detections"),
 ]
 
+MODEL_INFERENCE_CONFIG: dict[str, tuple[int, int]] = {
+    "khmer_word_det": (640, 300),
+    "khmer_word_det_v2_words": (640, 300),
+    "khmer_word_det_yolo11": (1024, 300),
+    "khmer_word_det_yolo26": (1024, 1000),
+}
+
 
 def normalize_khmer_text(text: str) -> str:
     """Normalize Khmer Unicode text for consistent indexing and search."""
@@ -53,14 +60,36 @@ def _get_weights_dir() -> Path:
     return Path(settings.YOLO_MODEL_PATH).parent
 
 
+def _get_model_weights_dir(model_id: str) -> Path:
+    """Find a model's weights in either the repository root or models directory."""
+    repo_root = _get_repo_root()
+    model_dirs = (
+        repo_root / model_id,
+        repo_root / "models" / model_id,
+        repo_root / "models" / model_id / model_id,
+    )
+    for model_dir in model_dirs:
+        weights_dir = model_dir / "weights"
+        if any((weights_dir / name).is_file() for name in ("best.pt", "last.pt")):
+            return weights_dir
+    return repo_root / "models" / model_id / "weights"
+
+
+def _get_model_inference_config(model_path: Path) -> tuple[int, int]:
+    """Return the evaluation image size and detection limit for a known model."""
+    for model_id, config in MODEL_INFERENCE_CONFIG.items():
+        if model_id in model_path.parts:
+            return config
+    return 640, settings.DETECTION_MAX_DET
+
+
 def list_available_weights() -> list[dict[str, Any]]:
     """List the four trained detection models (or fallback to weights directory)."""
-    repo_root = _get_repo_root()
     default_path = Path(settings.YOLO_MODEL_PATH).resolve()
     items: list[dict[str, Any]] = []
 
     for model_id, description in TRAINED_MODEL_CATALOG:
-        weights_dir = repo_root / model_id / "weights"
+        weights_dir = _get_model_weights_dir(model_id)
         best_pt = weights_dir / "best.pt"
         last_pt = weights_dir / "last.pt"
         pt_file = best_pt if best_pt.exists() else last_pt
@@ -71,8 +100,7 @@ def list_available_weights() -> list[dict[str, Any]]:
                     "name": model_id,
                     "description": description,
                     "size_mb": round(pt_file.stat().st_size / (1024 * 1024), 1),
-                    "is_default": pt_file.resolve() == default_path
-                    or model_id == "khmer_word_det_v2_words",
+                    "is_default": pt_file.resolve() == default_path,
                 }
             )
 
@@ -107,7 +135,7 @@ def resolve_weight_path(model_name: str | None) -> str | None:
 
     known_ids = {m_id for m_id, _ in TRAINED_MODEL_CATALOG}
     if clean_name in known_ids:
-        weights_dir = _get_repo_root() / clean_name / "weights"
+        weights_dir = _get_model_weights_dir(clean_name)
         for candidate_name in ("best.pt", "last.pt"):
             candidate = weights_dir / candidate_name
             if candidate.exists():
@@ -476,6 +504,8 @@ def detect_document_words(
     """Run batched YOLO Khmer word detection + width-bucketed CRNN recognition."""
     start_time = time.perf_counter()
     conf_threshold = conf if conf is not None else settings.DETECTION_CONF_THRESHOLD
+    resolved_model_path = Path(model_path or settings.YOLO_MODEL_PATH)
+    imgsz, max_det = _get_model_inference_config(resolved_model_path)
 
     if should_cancel and should_cancel():
         raise JobCancelledError("Processing cancelled by user.")
@@ -513,7 +543,8 @@ def detect_document_words(
             source=[str(p[1]) for p in batch],
             conf=conf_threshold,
             iou=settings.DETECTION_IOU_THRESHOLD,
-            max_det=settings.DETECTION_MAX_DET,
+            max_det=max_det,
+            imgsz=imgsz,
             half=use_half,
             verbose=False,
         )
@@ -578,8 +609,6 @@ def detect_document_words(
         on_progress("Word and Line Extraction", 85, total_pages, total_pages)
 
     duration_seconds = round(time.perf_counter() - start_time, 2)
-    resolved_model = Path(model_path or settings.YOLO_MODEL_PATH)
-
     return {
         "document_id": None,
         "document_name": original_filename,
@@ -587,6 +616,6 @@ def detect_document_words(
         "total_pages": total_pages,
         "total_detections": total_detections,
         "duration_seconds": duration_seconds,
-        "model_name": f"{resolved_model.parent.parent.name}/{resolved_model.name}",
+        "model_name": f"{resolved_model_path.parent.parent.name}/{resolved_model_path.name}",
         "pages": pages_output,
     }
