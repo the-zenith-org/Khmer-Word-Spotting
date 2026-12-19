@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useParams } from 'react-router-dom';
 import {
   AlertCircle,
   Check,
@@ -91,6 +91,12 @@ export default function ProcessingPage() {
     STAGES[currentStageIndex]
       ? t(STAGES[currentStageIndex].en, STAGES[currentStageIndex].km)
       : job?.processing_stage || '';
+
+  const completedViewerPath =
+    job?.job_status === 'completed' ? `/viewer/${job.document_id}` : null;
+  if (completedViewerPath) {
+    return <Navigate to={completedViewerPath} replace />;
+  }
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-14 space-y-8">

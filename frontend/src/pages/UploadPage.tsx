@@ -10,6 +10,7 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
+import PdfPreview from '../components/PdfPreview';
 import WorkflowStepper from '../components/WorkflowStepper';
 import { useLanguage } from '../context/useLanguage';
 import {
@@ -29,7 +30,7 @@ export default function UploadPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string>('');
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string>('');
   const [uploadedDoc, setUploadedDoc] = useState<DocumentItem | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -54,11 +55,11 @@ export default function UploadPage() {
 
   useEffect(() => {
     return () => {
-      if (pdfPreviewUrl) {
-        URL.revokeObjectURL(pdfPreviewUrl);
+      if (imagePreviewUrl) {
+        URL.revokeObjectURL(imagePreviewUrl);
       }
     };
-  }, [pdfPreviewUrl]);
+  }, [imagePreviewUrl]);
 
   const handleFileSelected = async (file: File) => {
     const ext = file.name.split('.').pop()?.toLowerCase() || '';
@@ -79,8 +80,8 @@ export default function UploadPage() {
       return;
     }
 
-    if (pdfPreviewUrl) {
-      URL.revokeObjectURL(pdfPreviewUrl);
+    if (imagePreviewUrl) {
+      URL.revokeObjectURL(imagePreviewUrl);
     }
 
     if (uploadedDoc) {
@@ -89,7 +90,7 @@ export default function UploadPage() {
 
     setErrorMessage('');
     setSelectedFile(file);
-    setPdfPreviewUrl(URL.createObjectURL(file));
+    setImagePreviewUrl(ext === 'pdf' ? '' : URL.createObjectURL(file));
     setUploadedDoc(null);
     setIsUploading(true);
 
@@ -107,14 +108,14 @@ export default function UploadPage() {
   };
 
   const handleRemove = () => {
-    if (pdfPreviewUrl) {
-      URL.revokeObjectURL(pdfPreviewUrl);
+    if (imagePreviewUrl) {
+      URL.revokeObjectURL(imagePreviewUrl);
     }
     if (uploadedDoc) {
       void deleteDocumentById(uploadedDoc.id).catch(() => {});
     }
     setSelectedFile(null);
-    setPdfPreviewUrl('');
+    setImagePreviewUrl('');
     setUploadedDoc(null);
     setErrorMessage('');
     if (fileInputRef.current) {
@@ -273,22 +274,18 @@ export default function UploadPage() {
               </div>
             )}
 
-            {pdfPreviewUrl && (
-              <div className="rounded-xl border border-slate-200 overflow-hidden bg-slate-100 p-2 flex justify-center">
-                {selectedFile.name.toLowerCase().endsWith('.pdf') ? (
-                  <iframe
-                    src={pdfPreviewUrl}
-                    title={selectedFile.name}
-                    className="w-full h-[240px] sm:h-[320px] bg-white rounded-lg"
-                  />
-                ) : (
+            {selectedFile.name.toLowerCase().endsWith('.pdf') ? (
+              <PdfPreview source={selectedFile} />
+            ) : (
+              imagePreviewUrl && (
+                <div className="flex justify-center rounded-xl border border-slate-200 bg-slate-100 p-2">
                   <img
-                    src={pdfPreviewUrl}
+                    src={imagePreviewUrl}
                     alt={selectedFile.name}
-                    className="max-h-[340px] w-auto object-contain rounded-lg bg-white"
+                    className="max-h-[340px] w-auto rounded-lg bg-white object-contain"
                   />
-                )}
-              </div>
+                </div>
+              )
             )}
           </div>
 

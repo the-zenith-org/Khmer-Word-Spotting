@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from app.core.core import settings
+from app.db.db import get_db
 from app.main import app
 from app.services.service import (
     _compute_dynamic_padded_crop,
@@ -30,6 +31,29 @@ def test_health_endpoint():
     data = response.json()
     assert "status" in data
     assert "database" in data
+
+
+def test_document_file_endpoint_serves_pdf_with_cors(tmp_path):
+    pdf_content = b"%PDF-1.4 test document"
+    pdf_path = tmp_path / "sample.pdf"
+    pdf_path.write_bytes(pdf_content)
+    document = SimpleNamespace(file_path=str(pdf_path))
+    db = Mock()
+    db.query.return_value.filter.return_value.first.return_value = document
+
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        response = client.get(
+            "/api/documents/1/file",
+            headers={"Origin": "http://localhost:5173"},
+        )
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert response.content == pdf_content
 
 
 def test_sort_boxes_reading_order():
