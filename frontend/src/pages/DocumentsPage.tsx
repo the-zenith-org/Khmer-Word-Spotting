@@ -276,7 +276,7 @@ export default function DocumentsPage() {
                     </Link>
                   )}
                   <Link
-                    to={`/viewer/${doc.id}?page=1`}
+                    to={`/viewer/${doc.id}?page=1&mode=view`}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-sky-50 text-sky-950 text-xs font-semibold"
                   >
                     <Eye className="w-3.5 h-3.5" />
@@ -284,7 +284,7 @@ export default function DocumentsPage() {
                   </Link>
                   {doc.status === 'completed' && (
                     <Link
-                      to={`/search?docId=${doc.id}`}
+                      to={`/viewer/${doc.id}?page=1&mode=search`}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-semibold"
                     >
                       <Search className="w-3.5 h-3.5" />
@@ -394,7 +394,7 @@ export default function DocumentsPage() {
                           </Link>
                         )}
                         <Link
-                          to={`/viewer/${doc.id}?page=1`}
+                          to={`/viewer/${doc.id}?page=1&mode=view`}
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-50 text-sky-950 text-xs font-semibold hover:bg-sky-100"
                         >
                           <Eye className="w-3.5 h-3.5" />
@@ -402,7 +402,7 @@ export default function DocumentsPage() {
                         </Link>
                         {doc.status === 'completed' && (
                           <Link
-                            to={`/search?docId=${doc.id}`}
+                            to={`/viewer/${doc.id}?page=1&mode=search`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100"
                           >
                             <Search className="w-3.5 h-3.5" />

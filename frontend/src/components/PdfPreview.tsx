@@ -8,11 +8,14 @@ import {
 } from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useLanguage } from '../context/useLanguage';
+import type { SearchResultItem } from '../types/type';
 
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface PdfPreviewProps {
   source: File | string;
+  highlights?: SearchResultItem[];
+  activeHighlight?: SearchResultItem | null;
 }
 
 interface PdfPageProps {
@@ -22,6 +25,8 @@ interface PdfPageProps {
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   onActivePage: (pageNumber: number) => void;
   onRegisterPage: (pageNumber: number, element: HTMLDivElement | null) => void;
+  highlights: SearchResultItem[];
+  activeHighlight: SearchResultItem | null;
 }
 
 interface PageSize {
@@ -29,7 +34,24 @@ interface PageSize {
   height: number;
 }
 
-export default function PdfPreview({ source }: PdfPreviewProps) {
+function getScrollTop(
+  container: HTMLDivElement,
+  element: HTMLDivElement,
+  center: boolean = false
+): number {
+  const containerRect = container.getBoundingClientRect();
+  const elementRect = element.getBoundingClientRect();
+  const elementTop = container.scrollTop + elementRect.top - containerRect.top - container.clientTop;
+  return center
+    ? elementTop + elementRect.height / 2 - container.clientHeight / 2
+    : elementTop;
+}
+
+export default function PdfPreview({
+  source,
+  highlights = [],
+  activeHighlight = null,
+}: PdfPreviewProps) {
   const { t } = useLanguage();
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const thumbnailStripRef = useRef<HTMLDivElement>(null);
@@ -114,17 +136,27 @@ export default function PdfPreview({ source }: PdfPreviewProps) {
   }, []);
 
   const navigateToPage = (pageNumber: number) => {
-    pageElementsRef.current.get(pageNumber)?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'start',
-    });
+    const container = scrollContainerRef.current;
+    const page = pageElementsRef.current.get(pageNumber);
+    if (container && page) {
+      container.scrollTo({ top: getScrollTop(container, page), behavior: 'smooth' });
+    }
     setActivePage(pageNumber);
   };
+
+  useEffect(() => {
+    if (!activeHighlight) return;
+    const container = scrollContainerRef.current;
+    const page = pageElementsRef.current.get(activeHighlight.page_number);
+    if (container && page) {
+      container.scrollTo({ top: getScrollTop(container, page), behavior: 'auto' });
+    }
+  }, [activeHighlight, pdfDocument]);
 
   const previewHeight = firstPageSize && pageWidth > 0
     ? Math.ceil(
         firstPageSize.height *
-          Math.min(pageWidth / firstPageSize.width, 1) +
+          (pageWidth / firstPageSize.width) +
           56
       )
     : undefined;
@@ -200,6 +232,8 @@ export default function PdfPreview({ source }: PdfPreviewProps) {
                 scrollContainerRef={scrollContainerRef}
                 onActivePage={handlePageVisible}
                 onRegisterPage={registerPage}
+                highlights={highlights.filter((result) => result.page_number === index + 1)}
+                activeHighlight={activeHighlight}
               />
             ))}
         </div>
@@ -215,14 +249,18 @@ function PdfPage({
   scrollContainerRef,
   onActivePage,
   onRegisterPage,
+  highlights,
+  activeHighlight,
 }: PdfPageProps) {
   const { t } = useLanguage();
   const pageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const activeHighlightRef = useRef<HTMLDivElement>(null);
   const [isNearViewport, setIsNearViewport] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
   const [hasError, setHasError] = useState(false);
   const [aspectRatio, setAspectRatio] = useState(1 / 1.414);
+  const [pageSize, setPageSize] = useState<PageSize | null>(null);
 
   useEffect(() => {
     onRegisterPage(pageNumber, pageRef.current);
@@ -284,8 +322,9 @@ function PdfPage({
 
         const baseViewport = page.getViewport({ scale: 1 });
         setAspectRatio(baseViewport.width / baseViewport.height);
+        setPageSize({ width: baseViewport.width, height: baseViewport.height });
 
-        const scale = Math.min(pageWidth / baseViewport.width, 1);
+        const scale = pageWidth / baseViewport.width;
         const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
         const viewport = page.getViewport({ scale: scale * pixelRatio });
         const canvas = canvasRef.current;
@@ -311,6 +350,30 @@ function PdfPage({
     };
   }, [isNearViewport, pageNumber, pageWidth, pdfDocument]);
 
+  useEffect(() => {
+    if (
+      activeHighlight?.page_number !== pageNumber ||
+      !isNearViewport ||
+      isRendering ||
+      hasError
+    ) {
+      return;
+    }
+
+    const frameId = requestAnimationFrame(() => {
+      const container = scrollContainerRef.current;
+      const activeBox = activeHighlightRef.current;
+      if (!container || !activeBox) return;
+
+      container.scrollTo({
+        top: getScrollTop(container, activeBox, true),
+        behavior: 'smooth',
+      });
+    });
+
+    return () => cancelAnimationFrame(frameId);
+  }, [activeHighlight, hasError, isNearViewport, isRendering, pageNumber]);
+
   return (
     <div className="mx-auto w-full max-w-[1000px]">
       <p className="mb-1 text-center text-xs font-medium text-slate-500">
@@ -318,7 +381,7 @@ function PdfPage({
       </p>
       <div
         ref={pageRef}
-        className="flex w-full items-center justify-center overflow-hidden rounded-sm bg-white shadow-md"
+        className="relative flex w-full items-center justify-center overflow-hidden rounded-sm bg-white shadow-md"
         style={{ aspectRatio }}
       >
         {isNearViewport && isRendering && !hasError && (
@@ -334,6 +397,34 @@ function PdfPage({
           aria-label={t(`PDF page ${pageNumber}`, `ទំព័រ PDF ${pageNumber}`)}
           className={`max-w-full ${isNearViewport && !isRendering && !hasError ? '' : 'hidden'}`}
         />
+        {isNearViewport &&
+          !isRendering &&
+          !hasError &&
+          highlights.map((result, index) => {
+            const imageWidth = result.page_width ?? pageSize?.width;
+            const imageHeight = result.page_height ?? pageSize?.height;
+            if (!imageWidth || !imageHeight) return null;
+
+            const left = (result.bbox.x1 / imageWidth) * 100;
+            const top = (result.bbox.y1 / imageHeight) * 100;
+            const width = ((result.bbox.x2 - result.bbox.x1) / imageWidth) * 100;
+            const height = ((result.bbox.y2 - result.bbox.y1) / imageHeight) * 100;
+            const isActive = result === activeHighlight;
+
+            return (
+              <div
+                key={`${result.word_id ?? index}-${result.page_number}-${result.line_number}`}
+                ref={isActive ? activeHighlightRef : undefined}
+                title={result.recognized_text}
+                className={`pointer-events-none absolute rounded-sm ${
+                  isActive
+                    ? 'z-20 border-2 border-rose-600 bg-yellow-300/45 shadow-[0_0_0_3px_rgba(225,29,72,0.2)]'
+                    : 'z-10 border-2 border-amber-500 bg-yellow-300/25'
+                }`}
+                style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` }}
+              />
+            );
+          })}
       </div>
     </div>
   );
