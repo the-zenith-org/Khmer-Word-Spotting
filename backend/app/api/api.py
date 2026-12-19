@@ -28,6 +28,7 @@ from app.services.service import (
     resolve_weight_path,
 )
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy import func, text, tuple_
 from sqlalchemy.orm import Session
 
@@ -181,6 +182,23 @@ def get_document(document_id: int, db: Session = Depends(get_db)):
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
     return _serialize_document(doc, db)
+
+
+@router.get("/documents/{document_id}/file")
+def get_document_file(document_id: int, db: Session = Depends(get_db)):
+    """Serve the original uploaded document through the CORS-enabled API."""
+    doc = db.query(Document).filter(Document.id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+
+    file_path = Path(doc.file_path)
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="Original document file not found")
+
+    return FileResponse(
+        file_path,
+        media_type="application/pdf" if file_path.suffix.lower() == ".pdf" else None,
+    )
 
 
 @router.delete("/documents/{document_id}")
