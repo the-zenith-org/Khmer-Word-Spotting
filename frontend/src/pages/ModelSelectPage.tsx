@@ -8,14 +8,28 @@ import {
   Loader2,
   Play,
 } from 'lucide-react';
+import PdfPreview from '../components/PdfPreview';
 import WorkflowStepper from '../components/WorkflowStepper';
 import { useLanguage } from '../context/useLanguage';
 import {
+  API_BASE_URL,
   fetchAvailableModels,
   fetchDocumentById,
   startDocumentProcessing,
 } from '../services/documentService';
 import type { DocumentItem, WeightModelInfo } from '../types/type';
+
+function getDocumentPreviewUrl(document: DocumentItem): string {
+  const apiBaseUrl = API_BASE_URL.replace(/\/$/, '');
+  if (document.filename.toLowerCase().endsWith('.pdf')) {
+    return `${apiBaseUrl}/api/documents/${document.id}/file`;
+  }
+
+  const storedFileName = document.file_path.split(/[\\/]/).pop();
+  return storedFileName
+    ? `${apiBaseUrl}/uploads/${encodeURIComponent(storedFileName)}`
+    : '';
+}
 
 export default function ModelSelectPage() {
   const navigate = useNavigate();
@@ -32,6 +46,9 @@ export default function ModelSelectPage() {
   const [loading, setLoading] = useState(true);
   const [starting, setStarting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const documentPreviewUrl = documentItem
+    ? getDocumentPreviewUrl(documentItem)
+    : '';
 
   useEffect(() => {
     let active = true;
@@ -116,6 +133,26 @@ export default function ModelSelectPage() {
           </p>
         )}
       </div>
+
+      {documentItem && (
+        documentPreviewUrl ? (
+          documentItem.filename.toLowerCase().endsWith('.pdf') ? (
+            <PdfPreview source={documentPreviewUrl} />
+          ) : (
+            <div className="flex justify-center rounded-xl border border-slate-200 bg-slate-100 p-4">
+              <img
+                src={documentPreviewUrl}
+                alt={documentItem.filename}
+                className="max-h-[80vh] max-w-full rounded-lg bg-white object-contain shadow-sm"
+              />
+            </div>
+          )
+        ) : (
+          <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            {t('Unable to preview this document.', 'មិនអាចបង្ហាញឯកសារនេះបានទេ។')}
+          </p>
+        )
+      )}
 
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 animate-pulse">

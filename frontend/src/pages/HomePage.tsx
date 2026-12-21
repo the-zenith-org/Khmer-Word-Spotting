@@ -101,7 +101,7 @@ export default function HomePage() {
       q: t('Can I leave the page while a large PDF is processing?', 'តើខ្ញុំអាចចាកចេញពីទំព័រពេលឯកសារកំពុងដំណើរការបានទេ?'),
       a: t(
         'Yes. Processing runs as a background job on the server. You can return to My Documents anytime to check progress or open completed documents.',
-        'បាន។ ដំណើរការរត់នៅផ្ទៃខាងក្រោយលើម៉ាស៊ីនមេ ហើយអ្នកអាចត្រឡប់ទៅ My Documents ដើម្បីពិនិត្យស្ថានភាពបានគ្រប់ពេល។'
+        'បាន។ ដំណើរការរត់នៅផ្ទៃខាងក្រោយលើម៉ាស៊ីនមេ ហើយអ្នកអាចត្រឡប់ទៅ ឯកសាររបស់ខ្ញុំ ដើម្បីពិនិត្យស្ថានភាពបានគ្រប់ពេល។'
       ),
     },
   ];

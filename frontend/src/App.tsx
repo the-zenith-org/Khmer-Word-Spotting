@@ -1,8 +1,18 @@
-import { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
 import { LanguageProvider } from './context/LanguageContext';
 import HomePage from './pages/HomePage';
+
+function ScrollToTop() {
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [pathname]);
+
+  return null;
+}
 
 const UploadPage = lazy(() => import('./pages/UploadPage'));
 const ModelSelectPage = lazy(() => import('./pages/ModelSelectPage'));
@@ -25,6 +35,7 @@ export default function App() {
   return (
     <LanguageProvider>
       <BrowserRouter>
+        <ScrollToTop />
         <Layout>
           <Suspense fallback={<PageFallback />}>
             <Routes>

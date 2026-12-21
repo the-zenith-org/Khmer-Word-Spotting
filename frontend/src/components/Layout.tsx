@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import { Globe, Menu, Upload, X } from 'lucide-react';
 import { useLanguage } from '../context/useLanguage';
 
@@ -12,6 +12,8 @@ const CURRENT_YEAR = new Date().getFullYear();
 export default function Layout({ children }: LayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const { lang, setLang, t } = useLanguage();
+  const { pathname } = useLocation();
+  const isViewerRoute = pathname.startsWith('/viewer/');
 
   const navItems = [
     { label: t('Home', 'ទំព័រដើម'), to: '/' },
@@ -22,9 +24,13 @@ export default function Layout({ children }: LayoutProps) {
   ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 font-sans">
+    <div
+      className={`flex flex-col bg-slate-50 text-slate-900 ${
+        isViewerRoute ? 'min-h-screen lg:h-screen lg:overflow-hidden' : 'min-h-screen'
+      }`}
+    >
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-xs border-b border-slate-200">
+      <header className="sticky top-0 z-40 shrink-0 bg-white/95 backdrop-blur-xs border-b border-slate-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           {/* Logo */}
           <Link to="/" className="flex items-center gap-2.5 group shrink-0">
@@ -119,10 +125,16 @@ export default function Layout({ children }: LayoutProps) {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1">{children}</main>
+      <main className={`flex-1 ${isViewerRoute ? 'flex flex-col min-h-0' : ''}`}>
+        {children}
+      </main>
 
       {/* Footer with Contact Info */}
-      <footer className="bg-white border-t border-slate-200 mt-16">
+      <footer
+        className={`bg-white border-t border-slate-200 ${
+          isViewerRoute ? 'mt-8 lg:hidden' : 'mt-16'
+        }`}
+      >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
             <div className="space-y-2">

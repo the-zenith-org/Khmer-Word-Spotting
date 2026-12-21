@@ -1,17 +1,16 @@
 @import "tailwindcss";
 
 :root {
-  font-family: "Noto Sans Khmer", "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Plus Jakarta Sans", "Kantumruy Pro", "Noto Sans Khmer", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
   color-scheme: light;
 }
 
-/* Slightly larger base font size in Khmer mode to match Latin visual scale */
 html[lang="km"] {
-  font-size: 18px;
-}
-
-html[lang="en"] {
-  font-size: 16px;
+  font-family: "Kantumruy Pro", "Noto Sans Khmer", "Plus Jakarta Sans", system-ui, sans-serif;
+  font-optical-sizing: auto;
+  font-weight: 400;
+  font-style: normal;
 }
 
 * {
@@ -35,6 +34,11 @@ h3,
 h4 {
   line-height: 1.38;
   letter-spacing: 0;
+}
+
+html[lang="km"] h1,
+html[lang="km"] h2 {
+  line-height: 1.55;
 }
 
 p,

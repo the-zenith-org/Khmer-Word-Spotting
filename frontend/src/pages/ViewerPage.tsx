@@ -1,447 +1,436 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import {
-  AlertCircle,
-  ArrowLeft,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Eye,
-  Loader2,
-  MapPin,
-  Maximize2,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
+import { AlertCircle, ArrowDown, ArrowLeft, ArrowUp, Loader2, Search, X } from 'lucide-react';
+import PdfPreview from '../components/PdfPreview';
 import { useLanguage } from '../context/useLanguage';
-import { fetchDocumentPage, prefetchDocumentPage } from '../services/documentService';
-import type { DocumentPageData, WordSpottingResult } from '../types/type';
+import {
+  API_BASE_URL,
+  fetchDocumentById,
+  searchKhmerWords,
+} from '../services/documentService';
+import type { DocumentItem, SearchResultItem } from '../types/type';
+
+interface SearchTarget {
+  wordId: number;
+  page: number;
+  line: number;
+}
 
 export default function ViewerPage() {
   const { documentId } = useParams<{ documentId: string }>();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const { t } = useLanguage();
 
-  const pageNum = Math.max(1, Number(searchParams.get('page') || 1));
-  const targetLine = Number(searchParams.get('line') || 0);
+  const docId = Number(documentId);
+  const initialQuery = searchParams.get('q') || '';
   const targetWordId = Number(searchParams.get('wordId') || 0);
-  const queryText = searchParams.get('q') || '';
+  const targetPage = Number(searchParams.get('page') || 0);
+  const targetLine = Number(searchParams.get('line') || 0);
+  const [showSearchPanel, setShowSearchPanel] = useState(
+    () => searchParams.get('mode') !== 'view'
+  );
 
-  const [pageData, setPageData] = useState<DocumentPageData | null>(null);
-  const [selectedWordId, setSelectedWordId] = useState<number | null>(
-    targetWordId || null
-  );
-  const [showAllBoxes, setShowAllBoxes] = useState<boolean>(
-    !(targetWordId > 0 || targetLine > 0)
-  );
-  const [zoom, setZoom] = useState<number>(100);
-  const [copiedPage, setCopiedPage] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState('');
-  const matchedLineRef = useRef<HTMLDivElement>(null);
-  const imageRetryAttempted = useRef(false);
+  const [document, setDocument] = useState<DocumentItem | null>(null);
+  const [documentLoading, setDocumentLoading] = useState(true);
+  const [documentError, setDocumentError] = useState('');
+  const [query, setQuery] = useState(initialQuery);
+  const [results, setResults] = useState<SearchResultItem[]>([]);
+  const [activeResultIndex, setActiveResultIndex] = useState(-1);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+  const searchRequestRef = useRef(0);
+  const initialSearchKeyRef = useRef('');
+  const matchListRef = useRef<HTMLDivElement>(null);
+  const matchItemRefs = useRef(new Map<number, HTMLButtonElement>());
 
   useEffect(() => {
-    if (!loading && matchedLineRef.current) {
-      matchedLineRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [loading, pageNum, targetLine]);
-
-  useEffect(() => {
-    const docId = Number(documentId);
-    if (!docId) return;
-
     let active = true;
-    imageRetryAttempted.current = false;
-    fetchDocumentPage(docId, pageNum)
-      .then((data) => {
-        if (!active) return;
-        setPageData(data);
-        if (targetWordId) {
-          setSelectedWordId(targetWordId);
-        }
-        if (data.page_number < data.total_pages) {
-          prefetchDocumentPage(docId, data.page_number + 1);
-        }
-        setLoading(false);
+    setDocument(null);
+    setDocumentLoading(true);
+    setDocumentError('');
+    setResults([]);
+    setActiveResultIndex(-1);
+    setHasSearched(false);
+
+    if (!Number.isInteger(docId) || docId < 1) {
+      setDocumentError(t('Invalid document ID.', 'លេខសម្គាល់ឯកសារមិនត្រឹមត្រូវ។'));
+      setDocumentLoading(false);
+      return () => {
+        active = false;
+      };
+    }
+
+    fetchDocumentById(docId)
+      .then((loadedDocument) => {
+        if (active) setDocument(loadedDocument);
       })
-      .catch((err: unknown) => {
-        if (!active) return;
-        setErrorMessage(
-          err instanceof Error ? err.message : 'Unable to load PDF page.'
-        );
-        setLoading(false);
+      .catch((error: unknown) => {
+        if (active) {
+          setDocumentError(
+            error instanceof Error
+              ? error.message
+              : t('Unable to load this document.', 'មិនអាចផ្ទុកឯកសារនេះបានទេ។')
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setDocumentLoading(false);
       });
 
     return () => {
       active = false;
     };
-  }, [documentId, pageNum, targetWordId]);
+  }, [docId, t]);
 
-  const handlePageImageError = () => {
-    const docId = Number(documentId);
-    if (!docId) return;
-    if (imageRetryAttempted.current) {
-      setErrorMessage(
-        t('The page image could not be loaded. Please try again later.', 'មិនអាចផ្ទុករូបភាពទំព័របានទេ។ សូមព្យាយាមម្តងទៀតនៅពេលក្រោយ។')
-      );
-      return;
-    }
+  useEffect(() => {
+    setQuery(initialQuery);
+  }, [initialQuery]);
 
-    imageRetryAttempted.current = true;
-    fetchDocumentPage(docId, pageNum, true)
-      .then((data) => {
-        setPageData({
-          ...data,
-          image_url: `${data.image_url}${data.image_url.includes('?') ? '&' : '?'}_=${Date.now()}`,
+  const performSearch = useCallback(
+    async (searchText: string, target?: SearchTarget) => {
+      const trimmedQuery = searchText.trim();
+      if (!trimmedQuery) {
+        setSearchError(t('Enter a word to search for.', 'បញ្ចូលពាក្យដែលត្រូវស្វែងរក។'));
+        return;
+      }
+
+      const requestId = ++searchRequestRef.current;
+      setSearching(true);
+      setSearchError('');
+      setHasSearched(true);
+
+      try {
+        const foundResults = await searchKhmerWords({
+          q: trimmedQuery,
+          documentId: docId,
         });
-        setErrorMessage('');
-      })
-      .catch((err: unknown) => {
-        setErrorMessage(
-          err instanceof Error ? err.message : 'Unable to reload page image.'
+        if (requestId !== searchRequestRef.current) return;
+
+        setResults(foundResults);
+        const matchingTargetIndex = foundResults.findIndex((result) => {
+          if (target?.wordId && result.word_id === target.wordId) return true;
+          return (
+            !target?.wordId &&
+            target?.page === result.page_number &&
+            target?.line === result.line_number
+          );
+        });
+        setActiveResultIndex(
+          foundResults.length === 0
+            ? -1
+            : matchingTargetIndex >= 0
+              ? matchingTargetIndex
+              : 0
         );
-      });
+      } catch (error: unknown) {
+        if (requestId !== searchRequestRef.current) return;
+        setResults([]);
+        setActiveResultIndex(-1);
+        setSearchError(
+          error instanceof Error
+            ? error.message
+            : t('Search failed. Please try again.', 'ការស្វែងរកបរាជ័យ។ សូមព្យាយាមម្ដងទៀត។')
+        );
+      } finally {
+        if (requestId === searchRequestRef.current) setSearching(false);
+      }
+    },
+    [docId, t]
+  );
+
+  useEffect(() => {
+    if (!document || !initialQuery.trim()) return;
+
+    const searchKey = `${document.id}:${initialQuery}:${targetWordId}:${targetPage}:${targetLine}`;
+    if (initialSearchKeyRef.current === searchKey) return;
+    initialSearchKeyRef.current = searchKey;
+    void performSearch(initialQuery, {
+      wordId: targetWordId,
+      page: targetPage,
+      line: targetLine,
+    });
+  }, [
+    document,
+    initialQuery,
+    performSearch,
+    targetLine,
+    targetPage,
+    targetWordId,
+  ]);
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void performSearch(query);
   };
 
-  const linesMap = useMemo(() => {
-    const map = new Map<number, WordSpottingResult[]>();
-    if (!pageData) return map;
-    for (const word of pageData.words) {
-      const existing = map.get(word.line_number) || [];
-      existing.push(word);
-      map.set(word.line_number, existing);
-    }
-    return map;
-  }, [pageData]);
+  const activeResult =
+    activeResultIndex >= 0 ? results[activeResultIndex] ?? null : null;
+  const pdfUrl = `${API_BASE_URL.replace(/\/$/, '')}/api/documents/${docId}/file`;
 
-  const goToPage = (nextPage: number) => {
-    if (!pageData) return;
-    const clamped = Math.max(1, Math.min(pageData.total_pages, nextPage));
-    setLoading(true);
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.set('page', String(clamped));
-      next.delete('wordId');
-      next.delete('line');
-      return next;
+  useEffect(() => {
+    if (activeResultIndex < 0) return;
+    const container = matchListRef.current;
+    const item = matchItemRefs.current.get(activeResultIndex);
+    if (!container || !item) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    if (itemRect.top < containerRect.top || itemRect.bottom > containerRect.bottom) {
+      const targetTop =
+        container.scrollTop +
+        itemRect.top -
+        containerRect.top -
+        container.clientHeight / 2 +
+        itemRect.height / 2;
+      container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+    }
+  }, [activeResultIndex]);
+
+  const goToMatch = (direction: -1 | 1) => {
+    setActiveResultIndex((current) => {
+      const next = current + direction;
+      return Math.max(0, Math.min(results.length - 1, next));
     });
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Top Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-3 px-4 py-4 sm:px-6 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:px-8">
+      <div className="flex shrink-0 flex-wrap items-end justify-between gap-3">
+        <div className="space-y-1 min-w-0">
           <Link
-            to={queryText ? `/search?q=${encodeURIComponent(queryText)}` : '/documents'}
+            to={initialQuery ? `/search?q=${encodeURIComponent(initialQuery)}` : '/documents'}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-900 hover:text-sky-950"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
+            <ArrowLeft className="h-3.5 w-3.5" />
             <span>
-              {queryText
+              {initialQuery
                 ? t('Back to Search Results', 'ត្រឡប់ទៅលទ្ធផលស្វែងរក')
                 : t('Back to My Documents', 'ត្រឡប់ទៅឯកសាររបស់ខ្ញុំ')}
             </span>
           </Link>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
-            {pageData?.filename || `${t('Document', 'ឯកសារ')} #${documentId}`}
+          <h1 className="text-xl font-bold text-slate-900 sm:text-2xl break-words">
+            {document?.filename || `${t('Document', 'ឯកសារ')} #${documentId}`}
           </h1>
         </div>
 
-        {/* Viewer Controls */}
-        {pageData && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAllBoxes((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold shadow-2xs cursor-pointer transition-colors ${
-                showAllBoxes
-                  ? 'bg-sky-50 border-cyan-300 text-sky-950'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span>
-                {showAllBoxes
-                  ? t('Showing All Boxes', 'បង្ហាញប្រអប់ទាំងអស់')
-                  : t('Only Highlighted Match', 'បង្ហាញតែពាក្យដែលត្រូវគ្នា')}
-              </span>
-            </button>
-
-            <div className="inline-flex items-center gap-1 bg-white border border-slate-200 rounded-xl px-2 py-1 shadow-2xs">
-              <button
-                type="button"
-                disabled={pageNum <= 1}
-                onClick={() => goToPage(pageNum - 1)}
-                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
-                title={t('Previous page', 'ទំព័រមុន')}
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <span className="text-xs font-semibold text-slate-800 px-2">
-                {t('Page', 'ទំព័រ')} {pageData.page_number} / {pageData.total_pages}
-              </span>
-              <button
-                type="button"
-                disabled={pageNum >= pageData.total_pages}
-                onClick={() => goToPage(pageNum + 1)}
-                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-30 cursor-pointer"
-                title="Next page"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowAllBoxes((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold shadow-2xs cursor-pointer transition-colors ${
-                showAllBoxes
-                  ? 'bg-sky-50 border-cyan-300 text-sky-950'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Eye className="w-3.5 h-3.5" />
-              <span>{showAllBoxes ? 'Showing All Boxes' : 'Only Highlighted Match'}</span>
-            </button>
-
-            <div className="inline-flex items-center gap-1 bg-white border border-slate-200 rounded-xl px-2 py-1 shadow-2xs">
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.max(50, z - 25))}
-                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
-                title="Zoom out"
-              >
-                <ZoomOut className="w-4 h-4" />
-              </button>
-              <span className="text-xs font-semibold text-slate-700 w-11 text-center">
-                {zoom}%
-              </span>
-              <button
-                type="button"
-                onClick={() => setZoom((z) => Math.min(250, z + 25))}
-                className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
-                title="Zoom in"
-              >
-                <ZoomIn className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoom(100)}
-                className="p-1.5 rounded-lg text-sky-900 hover:bg-sky-50 cursor-pointer"
-                title="Fit to page"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+        {!showSearchPanel && document?.status === 'completed' && (
+          <button
+            type="button"
+            onClick={() => setShowSearchPanel(true)}
+            className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-sky-900 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-sky-950 cursor-pointer"
+          >
+            <Search className="h-4 w-4" />
+            <span>{t('Search this document', 'ស្វែងរកក្នុងឯកសារនេះ')}</span>
+          </button>
         )}
       </div>
 
-      {!loading && pageData && (targetLine > 0 || selectedWordId) && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
-          <div className="flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-amber-700 shrink-0" />
-            <span>
-              {t('Viewing', 'កំពុងមើល')} <strong>{t('Page', 'ទំព័រ')} {pageData.page_number}</strong>
-              {targetLine > 0 ? (
-                <>
-                  {' '}• <strong>{t('Line', 'បន្ទាត់')} {targetLine}</strong>
-                </>
-              ) : null}
-              {queryText ? (
-                <>
-                  {' '}• {t('Query:', 'ពាក្យស្វែងរក៖')} <strong>&ldquo;{queryText}&rdquo;</strong>
-                </>
-              ) : null}
-            </span>
-          </div>
-          <span className="text-[11px] text-amber-800">
-            {t(
-              'Click any word in the right panel to highlight it on the page.',
-              'ចុចលើពាក្យណាមួយខាងស្តាំ ដើម្បីបន្លិចទីតាំងលើទំព័រ។'
-            )}
-          </span>
+      {documentError && (
+        <div
+          role="alert"
+          className="flex shrink-0 items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+        >
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+          <span>{documentError}</span>
         </div>
       )}
 
-      {errorMessage && (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3 text-sm text-red-800">
-          <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
-          <span>{errorMessage}</span>
+      {searchError && (
+        <div
+          role="alert"
+          className="flex shrink-0 items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
+        >
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+          <span>{searchError}</span>
         </div>
       )}
 
-      {loading ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 animate-pulse">
-          <div className="lg:col-span-7 bg-slate-100 rounded-2xl border border-slate-200 p-6 flex flex-col items-center justify-center min-h-[540px] gap-3">
-            <Loader2 className="w-6 h-6 animate-spin text-cyan-600" />
-            <span className="text-xs font-medium text-slate-500">
-              {t(`Loading page ${pageNum}...`, `កំពុងផ្ទុកទំព័រទី ${pageNum}...`)}
-            </span>
-          </div>
-          <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-            <div className="h-5 bg-slate-200 rounded w-32" />
-            {[1, 2, 3, 4, 5, 6].map((line) => (
-              <div key={line} className="h-10 bg-slate-100 rounded-xl w-full" />
-            ))}
-          </div>
+      <div className="grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-12 lg:items-stretch">
+        <div
+          className={`order-2 flex min-w-0 flex-col lg:order-1 lg:min-h-0 ${
+            showSearchPanel ? 'lg:col-span-8' : 'lg:col-span-12'
+          }`}
+        >
+          {documentLoading ? (
+            <div className="flex h-[480px] items-center justify-center gap-2 rounded-xl border border-slate-200 bg-slate-50 text-sm text-slate-500 lg:h-full lg:flex-1">
+              <Loader2 className="h-5 w-5 animate-spin" />
+              <span>{t('Loading document...', 'កំពុងផ្ទុកឯកសារ...')}</span>
+            </div>
+          ) : document ? (
+            <PdfPreview
+              source={pdfUrl}
+              fillContainer
+              highlights={results}
+              activeHighlight={activeResult}
+              onSelectHighlight={(selected) => {
+                const idx = results.indexOf(selected);
+                if (idx >= 0) setActiveResultIndex(idx);
+              }}
+            />
+          ) : null}
         </div>
-      ) : (
-        pageData && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* PDF Page Canvas with Highlighted Bounding Boxes */}
-            <div className="lg:col-span-7 bg-slate-100 rounded-2xl border border-slate-200 p-3 sm:p-6 overflow-auto flex justify-center items-start min-h-[340px] sm:min-h-[460px] lg:min-h-[540px]">
-              <div
-                style={{ width: `${zoom}%`, maxWidth: zoom === 100 ? '620px' : 'none' }}
-                className="relative bg-white shadow-md border border-slate-300 rounded overflow-hidden shrink-0"
-              >
-                <img
-                  src={pageData.image_url}
-                  alt={`${pageData.filename} page ${pageData.page_number}`}
-                  className="block w-full h-auto"
-                  onError={handlePageImageError}
-                  onLoad={() => setErrorMessage('')}
-                />
 
-                {pageData.words
-                  .filter((word) => {
-                    if (showAllBoxes) return true;
-                    return (
-                      selectedWordId === word.id ||
-                      (targetLine > 0 && word.line_number === targetLine)
-                    );
-                  })
-                  .map((word) => {
-                  const leftPct = (word.bbox_x1 / pageData.width) * 100;
-                  const topPct = (word.bbox_y1 / pageData.height) * 100;
-                  const widthPct = ((word.bbox_x2 - word.bbox_x1) / pageData.width) * 100;
-                  const heightPct = ((word.bbox_y2 - word.bbox_y1) / pageData.height) * 100;
-                  const isHighlighted =
-                    selectedWordId === word.id ||
-                    (targetLine > 0 && word.line_number === targetLine && !selectedWordId);
-
-                  return (
-                    <div
-                      key={word.id}
-                      onClick={() => setSelectedWordId(word.id)}
-                      style={{
-                        left: `${leftPct}%`,
-                        top: `${topPct}%`,
-                        width: `${widthPct}%`,
-                        height: `${heightPct}%`,
-                      }}
-                      title={`Line ${word.line_number}: ${word.recognized_text} (${(
-                        word.confidence_score * 100
-                      ).toFixed(0)}%)`}
-                      className={`absolute cursor-pointer rounded-xs transition-all ${
-                        isHighlighted
-                          ? 'border-2 border-amber-500 bg-yellow-300/55 shadow-[0_0_0_4px_rgba(251,191,36,0.28)] z-20'
-                          : 'border border-cyan-500/35 bg-cyan-400/10 hover:bg-cyan-400/25 z-10'
-                      }`}
-                    />
-                  );
-                })}
+        {showSearchPanel && (
+          <aside className="order-1 flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-sm lg:order-2 lg:col-span-4 lg:min-h-0 lg:overflow-hidden">
+            <div className="flex shrink-0 items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  {t('Search this document', 'ស្វែងរកក្នុងឯកសារនេះ')}
+                </h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  {t(
+                    'Search for a word to highlight each occurrence in the PDF.',
+                    'ស្វែងរកពាក្យ ដើម្បីបន្លិចទីតាំងដែលពាក្យនោះបង្ហាញក្នុង PDF។'
+                  )}
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => setShowSearchPanel(false)}
+                aria-label={t('Hide search panel', 'លាក់ផ្ទាំងស្វែងរក')}
+                title={t('Hide search panel', 'លាក់ផ្ទាំងស្វែងរក')}
+                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
 
-            {/* Extracted Lines & Readable Khmer Text Panel */}
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs flex flex-col max-h-[480px] lg:max-h-[680px]">
-              <div className="px-5 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-bold text-slate-900">
-                    {t(`Page ${pageData.page_number} Text`, `អត្ថបទទំព័រទី ${pageData.page_number}`)}
-                  </h2>
-                  <p className="text-[11px] text-slate-500">
+            <form onSubmit={handleSubmit} className="shrink-0 space-y-2">
+              <label htmlFor="document-search" className="sr-only">
+                {t('Search word', 'ស្វែងរកពាក្យ')}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="document-search"
+                  type="search"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setSearchError('');
+                    setResults([]);
+                    setActiveResultIndex(-1);
+                    setHasSearched(false);
+                    searchRequestRef.current += 1;
+                    setSearching(false);
+                  }}
+                  placeholder={t('Enter a word...', 'បញ្ចូលពាក្យ...')}
+                  className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 outline-none focus:border-sky-600 focus:ring-2 focus:ring-sky-100"
+                />
+                <button
+                  type="submit"
+                  disabled={searching || documentLoading || !document}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-sky-900 px-3 py-2 text-sm font-semibold text-white hover:bg-sky-950 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {searching ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Search className="h-4 w-4" />
+                  )}
+                  <span>{t('Search', 'ស្វែងរក')}</span>
+                </button>
+              </div>
+            </form>
+
+            {hasSearched && (
+              <section
+                aria-live="polite"
+                className="flex min-h-0 flex-1 flex-col gap-3 border-t border-slate-100 pt-4"
+              >
+                <div className="flex shrink-0 items-center justify-between gap-3">
+                  <p className="text-sm font-semibold text-slate-800">
+                    {t(`${results.length} matches`, `${results.length} លទ្ធផល`)}
+                  </p>
+                  <div className="flex items-center gap-1">
+                    <span className="min-w-16 text-center text-xs tabular-nums text-slate-600">
+                      {results.length > 0
+                        ? `${activeResultIndex + 1} / ${results.length}`
+                        : '0 / 0'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => goToMatch(-1)}
+                      disabled={activeResultIndex <= 0}
+                      aria-label={t('Previous match', 'លទ្ធផលមុន')}
+                      title={t('Previous match', 'លទ្ធផលមុន')}
+                      className="rounded-md border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ArrowUp className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => goToMatch(1)}
+                      disabled={activeResultIndex < 0 || activeResultIndex >= results.length - 1}
+                      aria-label={t('Next match', 'លទ្ធផលបន្ទាប់')}
+                      title={t('Next match', 'លទ្ធផលបន្ទាប់')}
+                      className="rounded-md border border-slate-200 p-1.5 text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ArrowDown className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {results.length > 0 ? (
+                  <div
+                    ref={matchListRef}
+                    className="max-h-[38vh] space-y-2 overflow-y-auto pr-1 lg:min-h-0 lg:flex-1 lg:max-h-none"
+                  >
+                    {results.map((item, idx) => {
+                      const isActive = idx === activeResultIndex;
+                      return (
+                        <button
+                          key={`${item.word_id ?? idx}-${item.page_number}-${item.line_number}`}
+                          ref={(el) => {
+                            if (el) {
+                              matchItemRefs.current.set(idx, el);
+                            } else {
+                              matchItemRefs.current.delete(idx);
+                            }
+                          }}
+                          type="button"
+                          onClick={() => setActiveResultIndex(idx)}
+                          aria-pressed={isActive}
+                          className={`w-full rounded-lg border p-3 text-left transition-colors cursor-pointer ${
+                            isActive
+                              ? 'border-yellow-300 bg-yellow-100'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm font-bold text-slate-900 truncate">
+                              {item.recognized_text}
+                            </p>
+                            <span className="shrink-0 text-[11px] font-medium tabular-nums text-slate-500">
+                              #{idx + 1}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-xs text-slate-600">
+                            {t('Page', 'ទំព័រ')} {item.page_number}
+                            {' · '}
+                            {t('Line', 'បន្ទាត់')} {item.line_number}
+                          </p>
+                          {item.surrounding_text && (
+                            <p className="mt-1.5 text-xs leading-relaxed text-slate-700 line-clamp-2">
+                              {item.surrounding_text}
+                            </p>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
                     {t(
-                      `${linesMap.size} lines • Click any word to locate it on the page`,
-                      `${linesMap.size} បន្ទាត់ • ចុចលើពាក្យណាមួយដើម្បីមើលទីតាំង`
+                      'No matches found in this document.',
+                      'រកមិនឃើញពាក្យនេះក្នុងឯកសារទេ។'
                     )}
                   </p>
-                </div>
-
-                {pageData.words.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const fullText = Array.from(linesMap.values())
-                        .map((ws) => ws.map((w) => w.recognized_text).join(' '))
-                        .join('\n');
-                      void navigator.clipboard.writeText(fullText);
-                      setCopiedPage(true);
-                      window.setTimeout(() => setCopiedPage(false), 1800);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer shrink-0"
-                  >
-                    {copiedPage ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-cyan-600" />
-                        <span>{t('Copied', 'បានចម្លង')}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>{t('Copy Text', 'ចម្លងអត្ថបទ')}</span>
-                      </>
-                    )}
-                  </button>
                 )}
-              </div>
-
-              {linesMap.size === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500">
-                  {t('No extracted words stored for this page yet.', 'មិនទាន់មានពាក្យដែលបានស្រង់សម្រាប់ទំព័រនេះទេ។')}
-                </div>
-              ) : (
-                <div className="flex-1 overflow-y-auto divide-y divide-slate-100 p-4 space-y-2">
-                  {Array.from(linesMap.entries()).map(([lineNum, lineWords]) => {
-                    const isTargetLine = targetLine === lineNum;
-                    return (
-                      <div
-                        key={lineNum}
-                        ref={isTargetLine ? matchedLineRef : undefined}
-                        className={`rounded-xl p-3 transition-colors ${
-                          isTargetLine
-                            ? 'bg-amber-50/90 border border-amber-300'
-                            : 'hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="flex items-start gap-3">
-                          <span className="text-[11px] font-semibold text-slate-400 w-7 shrink-0 pt-1">
-                            L{lineNum}
-                          </span>
-                          <p className="text-sm sm:text-base text-slate-900 leading-relaxed flex-1">
-                            {lineWords.map((w, idx) => {
-                              const isWordSelected = selectedWordId === w.id;
-                              return (
-                                <span key={w.id}>
-                                  <span
-                                    onClick={() => setSelectedWordId(w.id)}
-                                    className={`cursor-pointer rounded px-0.5 transition-colors ${
-                                      isWordSelected
-                                        ? 'bg-yellow-300 text-slate-950 font-semibold ring-1 ring-amber-500'
-                                        : 'hover:bg-sky-100'
-                                    }`}
-                                  >
-                                    {w.recognized_text}
-                                  </span>
-                                  {idx < lineWords.length - 1 ? ' ' : ''}
-                                </span>
-                              );
-                            })}
-                          </p>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        )
-      )}
+              </section>
+            )}
+          </aside>
+        )}
+      </div>
     </div>
   );
 }
