@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 :root {
-  font-family: "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Plus Jakarta Sans", "Kantumruy Pro", "Noto Sans Khmer", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   font-size: 16px;
   color-scheme: light;
 }
@@ -34,6 +34,11 @@ h3,
 h4 {
   line-height: 1.38;
   letter-spacing: 0;
+}
+
+html[lang="km"] h1,
+html[lang="km"] h2 {
+  line-height: 1.55;
 }
 
 p,
