@@ -6,14 +6,16 @@ import {
   Eye,
   FileText,
   Loader2,
-  RefreshCw,
   Search,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
+import StyledSelect from '../components/StyledSelect';
 import { useLanguage } from '../context/useLanguage';
 import { deleteDocumentById, fetchDocuments } from '../services/documentService';
 import type { DocumentItem } from '../types/type';
+import { formatModelLabel, formatWordCount } from '../utils/format';
 
 export default function DocumentsPage() {
   const { t } = useLanguage();
@@ -26,22 +28,17 @@ export default function DocumentsPage() {
   const [sortOrder, setSortOrder] = useState<'newest' | 'oldest'>('newest');
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    setErrorMessage('');
-    try {
-      const docs = await fetchDocuments();
-      setDocuments(docs);
-    } catch (err: unknown) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to load documents.'
-      );
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  useEffect(() => {
+    if (confirmDeleteId === null) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (!(event.target as Element | null)?.closest('[data-delete-popover]')) {
+        setConfirmDeleteId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [confirmDeleteId]);
 
   useEffect(() => {
     let active = true;
@@ -99,10 +96,10 @@ export default function DocumentsPage() {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-slate-900">
+          <h1 className="text-3xl font-bold leading-snug text-slate-900">
             {t('My Documents', 'ឯកសាររបស់ខ្ញុំ')}
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm text-slate-600 mt-2">
             {t(
               'Manage uploaded Khmer PDFs, monitor processing jobs, and search extracted words.',
               'គ្រប់គ្រងឯកសារ PDF ខ្មែរ ពិនិត្យស្ថានភាពដំណើរការ និងស្វែងរកពាក្យដែលបានស្រង់។'
@@ -111,16 +108,6 @@ export default function DocumentsPage() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => void handleRefresh()}
-            disabled={refreshing}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-sm font-semibold cursor-pointer"
-          >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>{t('Refresh', 'ផ្ទុកឡើងវិញ')}</span>
-          </button>
-
           <Link
             to="/upload"
             className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-sky-900 hover:bg-sky-950 text-white text-sm font-semibold shadow-xs"
@@ -140,34 +127,46 @@ export default function DocumentsPage() {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t('Search by document name...', 'ស្វែងរកតាមឈ្មោះឯកសារ...')}
-            className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500"
+            className="w-full pl-10 pr-9 py-2 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              aria-label={t('Clear filter', 'សម្អាតការច្រោះ')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="sm:col-span-3">
+          <StyledSelect
+            id="documents-status-filter"
+            ariaLabel={t('Filter by status', 'ច្រោះតាមស្ថានភាព')}
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={[
+              { value: 'all', label: t('All Statuses', 'គ្រប់ស្ថានភាពទាំងអស់') },
+              { value: 'completed', label: t('Completed', 'បានបញ្ចប់') },
+              { value: 'cancelled', label: t('Cancelled', 'បានបោះបង់') },
+              { value: 'failed', label: t('Failed', 'បរាជ័យ') },
+            ]}
           />
         </div>
 
         <div className="sm:col-span-3">
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-cyan-500"
-          >
-            <option value="all">{t('All Statuses', 'គ្រប់ស្ថានភាពទាំងអស់')}</option>
-            <option value="completed">{t('Completed', 'បានបញ្ចប់')}</option>
-            <option value="processing">{t('Processing', 'កំពុងដំណើរការ')}</option>
-            <option value="pending">{t('Pending', 'រង់ចាំ')}</option>
-            <option value="cancelled">{t('Cancelled', 'បានបោះបង់')}</option>
-            <option value="failed">{t('Failed', 'បរាជ័យ')}</option>
-          </select>
-        </div>
-
-        <div className="sm:col-span-3">
-          <select
+          <StyledSelect
+            id="documents-sort-order"
+            ariaLabel={t('Sort documents', 'តម្រៀបឯកសារ')}
             value={sortOrder}
-            onChange={(e) => setSortOrder(e.target.value as 'newest' | 'oldest')}
-            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-cyan-500"
-          >
-            <option value="newest">{t('Newest First', 'ថ្មីបំផុតមុន')}</option>
-            <option value="oldest">{t('Oldest First', 'ចាស់បំផុតមុន')}</option>
-          </select>
+            onChange={(val) => setSortOrder(val as 'newest' | 'oldest')}
+            options={[
+              { value: 'newest', label: t('Newest First', 'ថ្មីបំផុតមុន') },
+              { value: 'oldest', label: t('Oldest First', 'ចាស់បំផុតមុន') },
+            ]}
+          />
         </div>
       </div>
 
@@ -208,8 +207,8 @@ export default function DocumentsPage() {
         </div>
       ) : (
         <>
-          {/* Mobile Card Layout (< md) */}
-          <div className="md:hidden space-y-3">
+          {/* Mobile & Tablet Card Layout (< lg) */}
+          <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-3">
             {filtered.map((doc) => (
               <div
                 key={doc.id}
@@ -221,17 +220,21 @@ export default function DocumentsPage() {
                       <FileText className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900 truncate">
+                      <p
+                        className="text-sm font-semibold text-slate-900 line-clamp-2 break-words"
+                        title={doc.filename}
+                      >
                         {doc.filename}
                       </p>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-slate-500 mt-0.5">
                         {new Date(doc.created_at).toLocaleDateString()} • {doc.total_pages}{' '}
-                        {t('pages', 'ទំព័រ')} • {doc.word_count} {t('words', 'ពាក្យ')}
+                        {doc.total_pages === 1 ? t('page', 'ទំព័រ') : t('pages', 'ទំព័រ')} •{' '}
+                        {formatWordCount(doc.word_count)} {t('words', 'ពាក្យ')}
                       </p>
                     </div>
                   </div>
                   <span
-                    className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
+                    className={`inline-block whitespace-nowrap px-2.5 py-0.5 rounded-full text-[11px] font-semibold shrink-0 ${
                       doc.status === 'completed'
                         ? 'bg-sky-50 text-sky-900 border border-sky-200'
                         : doc.status === 'failed'
@@ -253,7 +256,10 @@ export default function DocumentsPage() {
 
                 {doc.selected_model_id && (
                   <p className="text-xs text-slate-500">
-                    {t('Model:', 'ម៉ូដែល៖')} <span className="font-medium text-slate-700">{doc.selected_model_id}</span>
+                    {t('Model:', 'ម៉ូដែល៖')}{' '}
+                    <span className="font-medium text-slate-700" title={doc.selected_model_id}>
+                      {formatModelLabel(doc.selected_model_id)}
+                    </span>
                   </p>
                 )}
 
@@ -315,19 +321,19 @@ export default function DocumentsPage() {
             ))}
           </div>
 
-          {/* Desktop & Tablet Table Layout (md+) */}
-          <div className="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs">
-            <div className="overflow-x-auto">
+          {/* Desktop Table Layout (lg+) */}
+          <div className="hidden lg:block bg-white rounded-2xl border border-slate-200 shadow-2xs">
+            <div className="overflow-visible">
               <table className="w-full text-left border-collapse text-sm">
               <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
                 <tr>
-                  <th className="py-3.5 px-5 font-semibold">{t('Document', 'ឯកសារ')}</th>
+                  <th className="py-3.5 px-5 font-semibold rounded-tl-2xl">{t('Document', 'ឯកសារ')}</th>
                   <th className="py-3.5 px-4 font-semibold">{t('Uploaded', 'បានផ្ទុកឡើង')}</th>
                   <th className="py-3.5 px-4 font-semibold">{t('Pages', 'ទំព័រ')}</th>
                   <th className="py-3.5 px-4 font-semibold">{t('Model', 'ម៉ូដែល')}</th>
                   <th className="py-3.5 px-4 font-semibold">{t('Words', 'ពាក្យ')}</th>
                   <th className="py-3.5 px-4 font-semibold">{t('Status', 'ស្ថានភាព')}</th>
-                  <th className="py-3.5 px-5 font-semibold text-right">{t('Actions', 'សកម្មភាព')}</th>
+                  <th className="py-3.5 px-5 font-semibold text-right rounded-tr-2xl">{t('Actions', 'សកម្មភាព')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -338,24 +344,30 @@ export default function DocumentsPage() {
                         <div className="w-9 h-9 rounded-lg bg-sky-50 text-sky-900 border border-sky-100 flex items-center justify-center shrink-0">
                           <FileText className="w-4 h-4" />
                         </div>
-                        <span className="truncate max-w-[220px]" title={doc.filename}>
+                        <span
+                          className="line-clamp-2 break-words max-w-[300px] xl:max-w-[380px] leading-snug"
+                          title={doc.filename}
+                        >
                           {doc.filename}
                         </span>
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 text-xs text-slate-600">
+                    <td className="py-3.5 px-4 text-xs text-slate-600 whitespace-nowrap">
                       {new Date(doc.created_at).toLocaleDateString()}
                     </td>
-                    <td className="py-3.5 px-4 text-xs text-slate-700">{doc.total_pages}</td>
-                    <td className="py-3.5 px-4 text-xs text-slate-600">
-                      {doc.selected_model_id || '—'}
+                    <td className="py-3.5 px-4 text-xs text-slate-700 whitespace-nowrap">{doc.total_pages}</td>
+                    <td
+                      className="py-3.5 px-4 text-xs text-slate-600 whitespace-nowrap"
+                      title={doc.selected_model_id || undefined}
+                    >
+                      {formatModelLabel(doc.selected_model_id)}
                     </td>
-                    <td className="py-3.5 px-4 text-xs font-semibold text-slate-800">
-                      {doc.word_count}
+                    <td className="py-3.5 px-4 text-xs font-semibold text-slate-800 whitespace-nowrap tabular-nums">
+                      {formatWordCount(doc.word_count)}
                     </td>
-                    <td className="py-3.5 px-4">
+                    <td className="py-3.5 px-4 whitespace-nowrap">
                       <span
-                        className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                        className={`inline-block whitespace-nowrap px-2.5 py-0.5 rounded-full text-xs font-semibold ${
                           doc.status === 'completed'
                             ? 'bg-sky-50 text-sky-900 border border-sky-200'
                             : doc.status === 'failed'
@@ -374,7 +386,7 @@ export default function DocumentsPage() {
                           : t('Pending', 'រង់ចាំ')}
                       </span>
                     </td>
-                    <td className="py-3.5 px-5 text-right">
+                    <td className="py-3.5 px-5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
                         {doc.status === 'processing' && doc.latest_job_id && (
                           <Link
@@ -409,41 +421,60 @@ export default function DocumentsPage() {
                             <span>{t('Search', 'ស្វែងរក')}</span>
                           </Link>
                         )}
-                        {confirmDeleteId === doc.id ? (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={deletingId === doc.id}
-                              onClick={() => {
-                                setConfirmDeleteId(null);
-                                void handleDelete(doc.id);
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-                            >
-                              {deletingId === doc.id && (
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                              )}
-                              <span>{t('Confirm', 'បញ្ជាក់')}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium cursor-pointer"
-                            >
-                              {t('Cancel', 'បោះបង់')}
-                            </button>
-                          </div>
-                        ) : (
+                        <div className="relative" data-delete-popover>
                           <button
                             type="button"
                             disabled={deletingId === doc.id}
-                            onClick={() => setConfirmDeleteId(doc.id)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                            title="Delete document"
+                            onClick={() =>
+                              setConfirmDeleteId((current) =>
+                                current === doc.id ? null : doc.id
+                              )
+                            }
+                            aria-expanded={confirmDeleteId === doc.id}
+                            className={`p-1.5 rounded-lg cursor-pointer disabled:opacity-60 ${
+                              confirmDeleteId === doc.id
+                                ? 'bg-red-50 text-red-600'
+                                : 'text-slate-400 hover:text-red-600 hover:bg-red-50'
+                            }`}
+                            title={t('Delete document', 'លុបឯកសារ')}
+                            aria-label={t('Delete document', 'លុបឯកសារ')}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            {deletingId === doc.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-4 h-4" />
+                            )}
                           </button>
-                        )}
+
+                          {confirmDeleteId === doc.id && (
+                            <div
+                              role="menu"
+                              className="absolute right-0 top-full mt-1.5 z-50 rounded-xl border-2 border-slate-600 bg-white p-2 shadow-lg flex items-center gap-1.5"
+                            >
+                              <button
+                                type="button"
+                                disabled={deletingId === doc.id}
+                                onClick={() => {
+                                  setConfirmDeleteId(null);
+                                  void handleDelete(doc.id);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                              >
+                                {deletingId === doc.id && (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                )}
+                                <span>{t('Confirm', 'បញ្ជាក់')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium cursor-pointer"
+                              >
+                                {t('Cancel', 'បោះបង់')}
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </td>
                   </tr>
