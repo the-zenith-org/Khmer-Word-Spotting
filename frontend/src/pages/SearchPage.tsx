@@ -19,12 +19,15 @@ import { formatModelLabel } from '../utils/format';
 function HighlightedContext({ text, keyword }: { text: string; keyword: string }) {
   const trimmed = keyword.trim();
   if (!trimmed) return <>{text}</>;
-  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Results put a space between boxes, but Khmer is typed without them
+  const escaped = Array.from(trimmed.replace(/\s+/g, ''))
+    .map((ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('\\s*');
   const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
   return (
     <>
       {parts.map((part, idx) =>
-        part.toLowerCase() === trimmed.toLowerCase() ? (
+        idx % 2 === 1 ? (
           <mark
             key={idx}
             className="bg-sky-200/80 text-sky-950 font-semibold px-1 rounded"

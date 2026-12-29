@@ -320,6 +320,15 @@ def _recognize_word_crops(page_img_path: Path, boxes: list[dict[str, Any]]) -> l
     return recognized
 
 
+def _overlap_of_smaller(a: dict[str, Any], b: dict[str, Any]) -> float:
+    """Return the shared area as a fraction of the smaller box."""
+    width = min(a["bbox_x2"], b["bbox_x2"]) - max(a["bbox_x1"], b["bbox_x1"])
+    height = min(a["bbox_y2"], b["bbox_y2"]) - max(a["bbox_y1"], b["bbox_y1"])
+    if width <= 0 or height <= 0:
+        return 0.0
+    return width * height / min(_box_area(a), _box_area(b))
+
+
 def _box_area(box: dict[str, Any]) -> float:
     return max(0.0, float(box["bbox_x2"]) - float(box["bbox_x1"])) * max(
         0.0, float(box["bbox_y2"]) - float(box["bbox_y1"])
@@ -366,6 +375,11 @@ def _suppress_nested_boxes(
             for idx in reversed(to_replace):
                 kept.pop(idx)
             kept.append(candidate)
+
+    # A box dropped for a bigger one comes back if that bigger box was itself replaced, or its text is lost
+    for box in sorted(boxes, key=lambda b: b["confidence_score"], reverse=True):
+        if _box_area(box) > 0 and all(_overlap_of_smaller(box, k) < 0.35 for k in kept):
+            kept.append(box)
 
     return kept
 

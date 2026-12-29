@@ -3,8 +3,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from app.core.core import settings
-from app.db.db import get_db
+from app.db.db import Base, get_db
 from app.main import app
+from app.models.model import Document, WordSpottingResult
 from app.services.service import (
     _compute_dynamic_padded_crop,
     _sort_boxes_reading_order,
@@ -13,6 +14,8 @@ from app.services.service import (
 from fastapi.testclient import TestClient
 
 from postprocessing.lexicon import correct_khmer_word
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 
 client = TestClient(app)
 
@@ -218,3 +221,47 @@ def test_suppress_nested_boxes_removes_subword_duplicates():
     kept = _suppress_nested_boxes([compound, sub1, sub2])
     assert len(kept) == 1
     assert kept[0]["bbox_x2"] == 220.0
+
+
+def test_suppress_nested_boxes_brings_back_word_when_its_cover_is_removed():
+    cover = {"bbox_x1": 0.0, "bbox_y1": 0.0, "bbox_x2": 200.0, "bbox_y2": 30.0, "confidence_score": 0.40}
+    left = {"bbox_x1": 0.0, "bbox_y1": 0.0, "bbox_x2": 98.0, "bbox_y2": 30.0, "confidence_score": 0.45}
+    right = {"bbox_x1": 100.0, "bbox_y1": 0.0, "bbox_x2": 199.0, "bbox_y2": 28.0, "confidence_score": 0.90}
+    kept = _suppress_nested_boxes([cover, left, right])
+    assert sorted(b["bbox_x1"] for b in kept) == [0.0, 100.0]
+
+
+def test_search_finds_phrase_across_boxes(tmp_path):
+    engine = create_engine(f"sqlite:///{tmp_path / 't.db'}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    doc = Document(filename="a.pdf", file_path="a.pdf", total_pages=1, status="completed")
+    session.add(doc)
+    session.flush()
+    for i, word in enumerate(["ក្រសួង", "អភិវឌ្ឍន៍", "ជនបទ", "Phnom", "Penh", "ខែចេត្រ"]):
+        session.add(
+            WordSpottingResult(
+                document_id=doc.id, page_number=1, line_number=1, word_index=i + 1,
+                bbox_x1=i * 100, bbox_y1=0, bbox_x2=i * 100 + 90, bbox_y2=30, page_width=600, page_height=800,
+                recognized_text=word, normalized_text=word, confidence_score=0.9,
+            )
+        )
+    session.commit()
+    app.dependency_overrides[get_db] = lambda: session
+    try:
+        def boxes(q, **params):
+            found = client.get("/api/search", params={"q": q, **params}).json()
+            return [(r["bbox"]["x1"], r["bbox"]["x2"]) for r in found]
+
+        assert boxes("អភិវឌ្ឍន៍ជនបទ") == [(100, 290)]
+        assert boxes("អភិវឌ្ឍន៍ ជនបទ") == [(100, 290)]
+        assert boxes("phnom penh") == [(300, 490)]
+        assert boxes("ជនបទ") == [(200, 290)]
+        assert boxes("ឍន៍ជន", exact=True) == []
+        assert boxes("អភិវឌ្ឍន៍ជនបទ", exact=True) == [(100, 290)]
+        assert boxes("ជនបទក្រសួង") == []
+        assert boxes("ខែ ចេត្រ") == [(500, 590)]
+    finally:
+        app.dependency_overrides.pop(get_db)
+        session.close()
+        engine.dispose()

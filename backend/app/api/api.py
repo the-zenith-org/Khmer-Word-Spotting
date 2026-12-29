@@ -336,6 +336,63 @@ def _build_line_context_map(
     return {k: " ".join(words) for k, words in grouped.items()}
 
 
+def _find_phrase_matches(
+    base_query, query: str, exact: bool
+) -> list[tuple[Document, list[WordSpottingResult], str]]:
+    """Find a query in the joined text of each line, ignoring spaces."""
+    needle = "".join(query.split()).casefold()
+    if len(needle) < 2:
+        return []
+
+    # shortcut: reads every word of the searched documents, add a line-text index past a few hundred pages
+    rows = (
+        base_query.with_entities(
+            WordSpottingResult.id,
+            WordSpottingResult.document_id,
+            WordSpottingResult.page_number,
+            WordSpottingResult.line_number,
+            WordSpottingResult.normalized_text,
+            WordSpottingResult.recognized_text,
+        )
+        .order_by(
+            Document.created_at.desc(),
+            WordSpottingResult.document_id,
+            WordSpottingResult.page_number,
+            WordSpottingResult.line_number,
+            WordSpottingResult.word_index,
+        )
+        .all()
+    )
+    lines: dict[tuple[int, int, int], list] = {}
+    for row in rows:
+        lines.setdefault((row[1], row[2], row[3]), []).append(row)
+
+    spans: list[tuple[list[int], str]] = []
+    for line in lines.values():
+        texts = ["".join((r[4] or normalize_khmer_text(r[5])).split()).casefold() for r in line]
+        joined = "".join(texts)
+        at = joined.find(needle)
+        if at < 0:
+            continue
+        starts = [0]
+        for part in texts:
+            starts.append(starts[-1] + len(part))
+        while at >= 0:
+            end = at + len(needle)
+            hit = [i for i in range(len(line)) if starts[i] < end and starts[i + 1] > at]
+            whole = at in starts and end in starts
+            if whole or not exact:
+                spans.append(([line[i][0] for i in hit], " ".join(r[5] for r in line)))
+            at = joined.find(needle, end)
+
+    ids = [i for hit, _ in spans for i in hit]
+    found = {}
+    for start in range(0, len(ids), 500):
+        for word, doc in base_query.filter(WordSpottingResult.id.in_(ids[start : start + 500])).all():
+            found[word.id] = (word, doc)
+    return [(found[hit[0]][1], [found[i][0] for i in hit], text) for hit, text in spans]
+
+
 @router.get("/search", response_model=list[SearchResultItem])
 def search_keywords(
     q: str = Query(..., description="Khmer keyword or phrase to search for"),
@@ -402,47 +459,34 @@ def search_keywords(
             )
         )
 
-    # Also support multi-word phrase search across consecutive words on the same line
-    if not output and " " in normalized_q:
-        all_rows = base_query.order_by(
-            Document.id.asc(),
-            WordSpottingResult.page_number.asc(),
-            WordSpottingResult.line_number.asc(),
-            WordSpottingResult.word_index.asc(),
-        ).all()
-
-        grouped: dict[tuple[int, int, int], tuple[Document, list[WordSpottingResult]]] = {}
-        for word, doc in all_rows:
-            key = (doc.id, word.page_number, word.line_number)
-            if key not in grouped:
-                grouped[key] = (doc, [])
-            grouped[key][1].append(word)
-
-        for (doc_id, page_num, line_num), (doc, line_words) in grouped.items():
-            joined_norm = " ".join(w.normalized_text or normalize_khmer_text(w.recognized_text) for w in line_words)
-            joined_raw = " ".join(w.recognized_text for w in line_words)
-            if normalized_q in joined_norm:
-                first_w = line_words[0]
-                output.append(
-                    SearchResultItem(
-                        word_id=first_w.id,
-                        document_id=doc_id,
-                        filename=doc.filename,
-                        page_number=page_num,
-                        line_number=line_num,
-                        bbox=BBox(
-                            x1=min(w.bbox_x1 for w in line_words),
-                            y1=min(w.bbox_y1 for w in line_words),
-                            x2=max(w.bbox_x2 for w in line_words),
-                            y2=max(w.bbox_y2 for w in line_words),
-                        ),
-                        page_width=first_w.page_width,
-                        page_height=first_w.page_height,
-                        recognized_text=q.strip(),
-                        surrounding_text=joined_raw,
-                        confidence_score=min(w.confidence_score for w in line_words),
-                    )
-                )
+    # Khmer is typed without spaces, so also match text that runs across several boxes on a line
+    seen = {(item.word_id,) for item in output}
+    for doc, line_words, line_text in _find_phrase_matches(base_query, normalized_q, exact):
+        span = tuple(w.id for w in line_words)
+        if span in seen:
+            continue
+        seen.add(span)
+        first_w = line_words[0]
+        output.append(
+            SearchResultItem(
+                word_id=first_w.id,
+                document_id=doc.id,
+                filename=doc.filename,
+                page_number=first_w.page_number,
+                line_number=first_w.line_number,
+                bbox=BBox(
+                    x1=min(w.bbox_x1 for w in line_words),
+                    y1=min(w.bbox_y1 for w in line_words),
+                    x2=max(w.bbox_x2 for w in line_words),
+                    y2=max(w.bbox_y2 for w in line_words),
+                ),
+                page_width=first_w.page_width,
+                page_height=first_w.page_height,
+                recognized_text=" ".join(w.recognized_text for w in line_words),
+                surrounding_text=line_text,
+                confidence_score=min(w.confidence_score for w in line_words),
+            )
+        )
 
     return output
 
