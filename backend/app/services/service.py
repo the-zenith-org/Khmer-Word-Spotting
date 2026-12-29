@@ -19,7 +19,7 @@ _crnn_bundle: tuple[Any, list[str], str] | None = None
 
 CRNN_HEIGHT = 48
 CRNN_WMAX = 768
-CRNN_MARGIN = 3
+CRNN_MARGIN = 4 / 1754  # share of the longer page side: 4 px on an A4 page at 150 DPI
 
 
 class JobCancelledError(Exception):
@@ -248,16 +248,13 @@ def _compute_dynamic_padded_crop(
     page_width: int,
     page_height: int,
 ) -> tuple[int, int, int, int]:
-    """Compute height-proportional padding with extra bottom margin for Khmer subscripts (coeng)."""
-    box_h = max(1.0, float(box["bbox_y2"]) - float(box["bbox_y1"]))
-    pad_x = max(2, round(box_h * 0.08))
-    pad_top = max(2, round(box_h * 0.12))
-    pad_bottom = max(3, round(box_h * 0.18))
+    """Pad a word box by a thin margin that scales with page resolution, like the recognizer's training crops."""
+    pad = max(2, round(max(page_width, page_height) * CRNN_MARGIN))
 
-    x1 = max(0, int(box["bbox_x1"]) - pad_x)
-    y1 = max(0, int(box["bbox_y1"]) - pad_top)
-    x2 = min(page_width, int(box["bbox_x2"]) + pad_x)
-    y2 = min(page_height, int(box["bbox_y2"]) + pad_bottom)
+    x1 = max(0, int(box["bbox_x1"]) - pad)
+    y1 = max(0, int(box["bbox_y1"]) - pad)
+    x2 = min(page_width, int(box["bbox_x2"]) + pad)
+    y2 = min(page_height, int(box["bbox_y2"]) + pad)
     return x1, y1, x2, y2
 
 

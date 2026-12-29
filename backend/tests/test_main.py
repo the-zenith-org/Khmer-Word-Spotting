@@ -199,9 +199,10 @@ def test_detect_rejects_invalid_model_name():
 
 def test_dynamic_bbox_padding_handoff():
     box = {"bbox_x1": 100.0, "bbox_y1": 50.0, "bbox_x2": 200.0, "bbox_y2": 100.0}
-    x1, y1, x2, y2 = _compute_dynamic_padded_crop(box, page_width=500, page_height=500)
-    assert (x1, y1, x2, y2) == (96, 44, 204, 109)
-    assert (y2 - 100) > (50 - y1)
+    assert _compute_dynamic_padded_crop(box, page_width=500, page_height=500) == (98, 48, 202, 102)
+    assert _compute_dynamic_padded_crop(box, page_width=1240, page_height=1754) == (96, 46, 204, 104)
+    assert _compute_dynamic_padded_crop(box, page_width=2480, page_height=3508) == (92, 42, 208, 108)
+    assert _compute_dynamic_padded_crop(box, page_width=201, page_height=101)[2:] == (201, 101)
 
 
 def test_khmer_lexicon_postprocessing():
