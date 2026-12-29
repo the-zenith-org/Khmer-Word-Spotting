@@ -37,9 +37,9 @@ services:
       - POSTGRES_USER=${POSTGRES_USER:-postgres}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
       - POSTGRES_DB=${POSTGRES_DB:-app_db}
-      - YOLO_MODEL_PATH=/app/models/khmer_word_det_yolo26/weights/best.pt
-      - YOLO_WEIGHTS_DIR=/app/models/khmer_word_det_yolo26/weights
-      - CRNN_MODEL_PATH=/app/recognition/khmer_rec_crnn/weights/best.pt
+      - YOLO_MODEL_PATH=/app/models/khmer_word_det_yolo26_words/weights/best.pt
+      - YOLO_WEIGHTS_DIR=/app/models/khmer_word_det_yolo26_words/weights
+      - CRNN_MODEL_PATH=/app/models/khmer_rec_crnn_v2/weights/best.pt
       - KHMER_LEXICON_PATH=/app/postprocessing/khmer_lexicon.txt
     volumes:
       - ./backend:/app
@@ -51,7 +51,8 @@ services:
       - ./models/khmer_word_det_v2_words:/app/models/khmer_word_det_v2_words:ro
       - ./models/khmer_word_det_yolo11:/app/models/khmer_word_det_yolo11:ro
       - ./models/khmer_word_det_yolo26:/app/models/khmer_word_det_yolo26:ro
-      - ./recognition/khmer_rec_crnn:/app/recognition/khmer_rec_crnn:ro
+      - ./models/khmer_word_det_yolo26_words:/app/models/khmer_word_det_yolo26_words:ro
+      - ./models/khmer_rec_crnn_v2:/app/models/khmer_rec_crnn_v2:ro
       - ./postprocessing:/app/postprocessing:ro
     depends_on:
       db:

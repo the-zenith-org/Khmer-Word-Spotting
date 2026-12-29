@@ -12,7 +12,6 @@ from PIL import Image
 if str(BASE_DIR) not in sys.path:
     sys.path.append(str(BASE_DIR))
 
-from postprocessing.lexicon import correct_khmer_word
 
 _yolo_model: Any = None
 _loaded_model_path: str | None = None
@@ -31,6 +30,7 @@ TRAINED_MODEL_CATALOG: list[tuple[str, str]] = [
     ("khmer_word_det_v2_words", "YOLOv8l v2 (words) • 640px input • max 300 detections"),
     ("khmer_word_det_yolo11", "YOLO11 • 1024px input • max 300 detections"),
     ("khmer_word_det_yolo26", "YOLO26l • 1024px input • max 1000 detections"),
+    ("khmer_word_det_yolo26_words", "YOLO26l (one word per box) • 1024px input • max 1000 detections"),
 ]
 
 MODEL_INFERENCE_CONFIG: dict[str, tuple[int, int]] = {
@@ -38,6 +38,7 @@ MODEL_INFERENCE_CONFIG: dict[str, tuple[int, int]] = {
     "khmer_word_det_v2_words": (640, 300),
     "khmer_word_det_yolo11": (1024, 300),
     "khmer_word_det_yolo26": (1024, 1000),
+    "khmer_word_det_yolo26_words": (1024, 1000),
 }
 
 
@@ -84,7 +85,7 @@ def _get_model_inference_config(model_path: Path) -> tuple[int, int]:
 
 
 def list_available_weights() -> list[dict[str, Any]]:
-    """List the four trained detection models (or fallback to weights directory)."""
+    """List the trained detection models (or fallback to weights directory)."""
     default_path = Path(settings.YOLO_MODEL_PATH).resolve()
     items: list[dict[str, Any]] = []
 
@@ -173,7 +174,7 @@ def get_yolo_model(model_path: str | None = None) -> Any:
 
 
 def _build_crnn_model(n_chars: int) -> Any:
-    """Build the CRNN architecture matching khmer_rec_crnn/weights/best.pt."""
+    """Build the CRNN architecture matching khmer_rec_crnn_v2/weights/best.pt."""
     from torch import nn
 
     def block(in_ch: int, out_ch: int) -> list[nn.Module]:
@@ -434,6 +435,11 @@ def get_pdf_page_count(file_path: Path) -> int:
         return doc.page_count
 
 
+def _save_page_png(pix: Any, out_path: Path) -> None:
+    """Save a rendered page. PyMuPDF's own PNG writer takes about 3x longer for the same file size."""
+    Image.frombytes("RGB", (pix.width, pix.height), pix.samples).save(out_path, compress_level=1)
+
+
 def render_pdf_page_image(
     file_path: Path,
     pages_dir: Path,
@@ -455,7 +461,7 @@ def render_pdf_page_image(
             raise ValueError(f"Page {page_number} is out of range (1..{doc.page_count}).")
         page = doc[page_number - 1]
         pix = page.get_pixmap(dpi=settings.PDF_RENDER_DPI)
-        pix.save(str(out_path))
+        _save_page_png(pix, out_path)
         return out_path, pix.width, pix.height
 
 
@@ -485,7 +491,7 @@ def _prepare_page_images(
                         rendered.append((page_index, out_path, img.width, img.height))
                 else:
                     pix = page.get_pixmap(dpi=settings.PDF_RENDER_DPI)
-                    pix.save(str(out_path))
+                    _save_page_png(pix, out_path)
                     rendered.append((page_index, out_path, pix.width, pix.height))
         return rendered
 
@@ -555,11 +561,9 @@ def detect_document_words(
             raw_boxes: list[dict[str, Any]] = []
             if res.boxes is not None:
                 names = res.names or {}
-                for box in res.boxes:
-                    x1, y1, x2, y2 = box.xyxy[0].tolist()
-                    score = float(box.conf[0].item())
-                    cls_id = int(box.cls[0].item()) if box.cls is not None else 0
-                    label = str(names.get(cls_id, "khmer_word"))
+                # One copy from the GPU per page; reading box by box waits for the GPU each time
+                for x1, y1, x2, y2, score, cls_id in res.boxes.data.tolist():
+                    label = str(names.get(int(cls_id), "khmer_word"))
 
                     raw_boxes.append(
                         {
@@ -587,10 +591,7 @@ def detect_document_words(
 
             for box, text in zip(ordered_boxes, recognized_texts):
                 box["recognized_text"] = text
-                box["normalized_text"] = correct_khmer_word(
-                    text,
-                    lexicon_path=settings.KHMER_LEXICON_PATH,
-                )
+                box["normalized_text"] = normalize_khmer_text(text)
 
             total_detections += len(ordered_boxes)
 

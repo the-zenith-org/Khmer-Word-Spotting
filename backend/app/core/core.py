@@ -11,10 +11,10 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api"
 
     # AI Detection & Recognition Models
-    YOLO_MODEL_PATH: str = str(BASE_DIR / "models" / "khmer_word_det_yolo26" / "weights" / "best.pt")
-    YOLO_WEIGHTS_DIR: str = str(BASE_DIR / "models" / "khmer_word_det_yolo26" / "weights")
+    YOLO_MODEL_PATH: str = str(BASE_DIR / "models" / "khmer_word_det_yolo26_words" / "weights" / "best.pt")
+    YOLO_WEIGHTS_DIR: str = str(BASE_DIR / "models" / "khmer_word_det_yolo26_words" / "weights")
     CRNN_MODEL_PATH: str = str(
-        BASE_DIR / "models" / "khmer_rec_crnn" / "weights" / "best.pt" 
+        BASE_DIR / "models" / "khmer_rec_crnn_v2" / "weights" / "best.pt" 
     )
     KHMER_LEXICON_PATH: str = str(BASE_DIR / "postprocessing" / "khmer_lexicon.txt")
     DETECTION_CONF_THRESHOLD: float = 0.25
